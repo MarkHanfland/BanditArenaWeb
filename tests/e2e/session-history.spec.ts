@@ -7,7 +7,7 @@ test('session history lists sessions and opens detail export', async ({ page }) 
   await mockCloudApi(page, createCloudFixture());
   await signInAsVenueAdmin(page);
 
-  await openMenuItem(page, 'operations', 'menu-sessions');
+  await openMenuItem(page, 'venue', 'menu-sessions');
   await expect(page.getByRole('heading', { name: 'Session History' })).toBeVisible();
 
   const listRequest = page.waitForRequest((request) => {
@@ -39,7 +39,7 @@ test('enrollment session history link opens Session History filtered to player',
   await mockCloudApi(page, createCloudFixture());
   await signInAsVenueAdmin(page);
 
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByRole('heading', { name: 'Enrollment / Check-In' })).toBeVisible();
   await page.getByTestId('session-history-user-demo-001').click();
   await expect(page.getByRole('heading', { name: 'Session History' })).toBeVisible();
@@ -65,7 +65,7 @@ test('session history loads by the locked venue without a player first', async (
       !url.searchParams.get('userId')
     );
   });
-  await openMenuItem(page, 'operations', 'menu-sessions');
+  await openMenuItem(page, 'venue', 'menu-sessions');
   await expect(page.getByRole('heading', { name: 'Session History' })).toBeVisible();
   await listRequest;
   await expect(page.getByTestId('session-history-scope-hint')).toHaveCount(0);
@@ -83,6 +83,6 @@ test('start session is disabled while a player session is active', async ({ page
   await page.getByTestId('header-session-start').click();
   await expect(page.getByTestId('menu-venue')).toHaveClass(/Mui-selected/);
 
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByTestId('start-session-user-demo-001')).toBeDisabled();
 });

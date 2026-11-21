@@ -15,7 +15,7 @@ test.beforeEach(async () => { await resetData(); });
 async function openHours(page) {
   await forwardCloud(page);
   await signInAsVenueAdmin(page);
-  await openMenuItem(page, 'operations', 'menu-venue-hours');
+  await openMenuItem(page, 'venue', 'menu-venue-hours');
   await expect(page.getByRole('heading', { name: 'Venue hours' })).toBeVisible();
   await expect(page.getByTestId('venue-hours')).toBeVisible();
 }

@@ -7,7 +7,7 @@ test('SW-052: cloud admin creates, edits, and deactivates a customer', async ({ 
   await mockCloudApi(page);
   await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'business', 'menu-accounts');
+  await openMenuItem(page, 'organization', 'menu-accounts');
   await expect(page.getByRole('heading', { name: 'Customers / Operators / Venues' })).toBeVisible();
   await expect(page.getByText('Bandit Lab Facilities')).toBeVisible();
 
@@ -37,7 +37,7 @@ test('SW-052: cloud admin creates an operator and a venue owned by a customer', 
   await mockCloudApi(page);
   await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'business', 'menu-accounts');
+  await openMenuItem(page, 'organization', 'menu-accounts');
   await page.getByTestId('accounts-tab-operators').click();
   await page.getByTestId('accounts-name').fill('East Bank Operator');
   await page.getByTestId('accounts-create').click();

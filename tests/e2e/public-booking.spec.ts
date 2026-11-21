@@ -6,7 +6,7 @@ import { openMenuItem } from '../helpers/menuNav'
 test('a cloud admin can exclude a venue from public booking', async ({ page }) => {
   await mockCloudApi(page)
   await signInAsCloudAdmin(page)
-  await openMenuItem(page, 'business', 'menu-accounts')
+  await openMenuItem(page, 'organization', 'menu-accounts')
   await page.getByTestId('accounts-tab-venues').click()
   await page.getByTestId('accounts-edit-venue-demo-001').click()
   const checkbox = page.getByTestId('accounts-public-booking')
@@ -42,7 +42,7 @@ test('fleet can exclude a venue and one treadmill from public booking', async ({
     })
   })
   await signInAsFleetAdmin(page)
-  await openMenuItem(page, 'device-fleet', 'menu-fleet')
+  await openMenuItem(page, 'fleet', 'menu-fleet')
   await expect(page.getByTestId('fleet-venue-public-booking')).toHaveText('Public booking')
   await page.getByTestId('fleet-venue-public-booking').click()
   await expect(page.getByTestId('fleet-venue-public-booking')).toHaveText('Venue excluded from public booking')

@@ -6,7 +6,7 @@ import { openMenuItem } from '../helpers/menuNav'
 test('cloud admin edits a license plan', async ({ page }) => {
   await mockCloudApi(page)
   await signInAsCloudAdmin(page)
-  await openMenuItem(page, 'business', 'menu-billing')
+  await openMenuItem(page, 'organization', 'menu-billing')
   await page.getByTestId('commerce-tab-licensing').click()
   await page.getByTestId('edit-plan-venue_pro').click()
   await page.getByTestId('plan-name').fill('Venue Pro Plus')
@@ -17,7 +17,7 @@ test('cloud admin edits a license plan', async ({ page }) => {
 test('venue admin saves weekly hours and a holiday', async ({ page }) => {
   await mockCloudApi(page)
   await signInAsVenueAdmin(page)
-  await openMenuItem(page, 'operations', 'menu-venue-hours')
+  await openMenuItem(page, 'venue', 'menu-venue-hours')
   await expect(page.getByRole('heading', { name: 'Venue hours' })).toBeVisible()
   await page.getByRole('combobox', { name: 'Opens' }).first().click()
   await page.getByRole('option', { name: '10:00 AM' }).click()
@@ -43,7 +43,7 @@ test('venue admin home stays quiet when the local machine is offline', async ({ 
 test('venue admin books a grid slot and opens session history for the venue', async ({ page }) => {
   await mockCloudApi(page)
   await signInAsVenueAdmin(page)
-  await openMenuItem(page, 'operations', 'menu-reservations')
+  await openMenuItem(page, 'venue', 'menu-reservations')
   await expect(page.getByTestId('venue-banner')).toContainText('Bandit Arena Lab')
   await expect(page.getByTestId('reservation-grid')).toBeVisible()
   await expect(page.locator('[data-testid^="reservation-period-"]').first()).toBeVisible()
@@ -55,7 +55,7 @@ test('venue admin books a grid slot and opens session history for the venue', as
   await page.getByTestId('reservation-book-open').click()
   await page.getByTestId('reservation-book-confirm').click()
   await expect(page.getByTestId('reservations-message')).toContainText('Reservation booked')
-  await openMenuItem(page, 'operations', 'menu-sessions')
+  await openMenuItem(page, 'venue', 'menu-sessions')
   await expect(page.getByText('Requires fleet-admin')).toHaveCount(0)
   await expect(page.getByTestId('venue-banner')).toContainText('Bandit Arena Lab')
 })
@@ -63,6 +63,6 @@ test('venue admin books a grid slot and opens session history for the venue', as
 test('fleet admin sees a stopped rollout', async ({ page }) => {
   await mockCloudApi(page)
   await signInAsFleetAdmin(page)
-  await openMenuItem(page, 'device-fleet', 'menu-fleet')
+  await openMenuItem(page, 'fleet', 'menu-fleet')
   await expect(page.getByTestId('release-health')).toContainText('Rollout stopped for 1.3.0')
 })

@@ -18,7 +18,7 @@ test('cloud console Start Session points to the treadmill and writes no session 
   await page.getByRole('option', { name: admin.label }).click();
   await page.getByTestId('login-submit').click();
 
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByRole('heading', { name: 'Enrollment / Check-In' })).toBeVisible();
   await expect(page.getByText(/Sessions are started at the treadmill/)).toBeVisible();
   await page.getByTestId('start-session-user-demo-001').click();

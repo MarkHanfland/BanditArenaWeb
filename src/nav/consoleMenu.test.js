@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   MENU_GROUP,
+  MENU_SCOPE,
   MENU_PILLARS,
   MENU_LEAF_CATALOG,
   FUTURE_MENU_LEAVES,
@@ -12,48 +13,50 @@ import {
   isMenuItemImplemented,
 } from './consoleMenu.js'
 
-test('pillars include Alpha and roadmap leaves', () => {
-  const ops = MENU_PILLARS.find((p) => p.id === MENU_GROUP.OPERATIONS)
-  const fleet = MENU_PILLARS.find((p) => p.id === MENU_GROUP.DEVICE_FLEET)
-  const admin = MENU_PILLARS.find((p) => p.id === MENU_GROUP.ADMINISTRATION)
-  assert.ok(ops.itemIds.includes('onboarding'))
-  assert.ok(ops.itemIds.includes('reservations'))
-  assert.ok(ops.itemIds.includes('sessions'))
-  assert.equal(MENU_LEAF_CATALOG.find((l) => l.id === 'onboarding')?.implemented, true)
-  assert.equal(
-    MENU_LEAF_CATALOG.find((l) => l.id === 'sessions')?.implemented,
-    true,
-  )
-  assert.equal(
-    MENU_LEAF_CATALOG.find((l) => l.id === 'sessions')?.label,
-    'Session History',
-  )
+test('three pillars: This venue, Fleet & field, Organization', () => {
+  const venue = MENU_PILLARS.find((p) => p.id === MENU_GROUP.VENUE)
+  const fleet = MENU_PILLARS.find((p) => p.id === MENU_GROUP.FLEET)
+  const org = MENU_PILLARS.find((p) => p.id === MENU_GROUP.ORGANIZATION)
+  assert.ok(venue.itemIds.includes('venue'))
+  assert.ok(venue.itemIds.includes('reservations'))
   assert.ok(fleet.itemIds.includes('fleet'))
   assert.ok(fleet.itemIds.includes('diagnostics'))
-  assert.deepEqual(admin.itemIds, ['roles', 'integrations', 'branding', 'service-logs', 'audit'])
+  assert.deepEqual(org.itemIds, [
+    'onboarding',
+    'billing',
+    'accounts',
+    'organizations',
+    'subscriptions',
+    'pricing',
+    'usage',
+    'revenue-analytics',
+    'roles',
+    'integrations',
+    'branding',
+    'service-logs',
+    'audit',
+  ])
+  assert.equal(MENU_LEAF_CATALOG.find((l) => l.id === 'onboarding')?.groupId, MENU_GROUP.ORGANIZATION)
+  assert.equal(MENU_LEAF_CATALOG.find((l) => l.id === 'media')?.scope, MENU_SCOPE.VENUE)
 })
 
-test('initialExpandedGroupIds opens Operations', () => {
-  assert.deepEqual([...initialExpandedGroupIds()], [MENU_GROUP.OPERATIONS])
+test('initialExpandedGroupIds opens This venue', () => {
+  assert.deepEqual([...initialExpandedGroupIds()], [MENU_GROUP.VENUE])
 })
 
-test('buildMenuGroups includes Administration when roadmap leaves are provided', () => {
+test('buildMenuGroups includes Organization when items provided', () => {
   const itemsById = Object.fromEntries(
     MENU_LEAF_CATALOG.map((leaf) => [leaf.id, { id: leaf.id, implemented: leaf.implemented }]),
   )
   const groups = buildMenuGroups(itemsById)
-  assert.ok(groups.some((g) => g.id === MENU_GROUP.ADMINISTRATION))
-  assert.equal(groups.find((g) => g.id === MENU_GROUP.ADMINISTRATION).items.length, 5)
+  assert.ok(groups.some((g) => g.id === MENU_GROUP.ORGANIZATION))
+  assert.equal(groups.find((g) => g.id === MENU_GROUP.ORGANIZATION).items.length, 13)
 })
 
 test('firstCloudLanding skips unimplemented leaves', () => {
   const groups = [
     {
-      id: MENU_GROUP.LOCAL,
-      items: [{ id: 'dashboard', implemented: true }],
-    },
-    {
-      id: MENU_GROUP.OPERATIONS,
+      id: MENU_GROUP.VENUE,
       items: [
         { id: 'sessions', implemented: false },
         { id: 'users', implemented: true },
@@ -61,10 +64,10 @@ test('firstCloudLanding skips unimplemented leaves', () => {
     },
   ]
   assert.deepEqual(firstCloudLanding(groups), {
-    groupId: MENU_GROUP.OPERATIONS,
+    groupId: MENU_GROUP.VENUE,
     itemId: 'users',
   })
-  assert.equal(findGroupIdForItem(groups, 'users'), MENU_GROUP.OPERATIONS)
+  assert.equal(findGroupIdForItem(groups, 'users'), MENU_GROUP.VENUE)
 })
 
 test('FUTURE_MENU_LEAVES and implemented flags match catalog', () => {
@@ -73,9 +76,9 @@ test('FUTURE_MENU_LEAVES and implemented flags match catalog', () => {
   assert.equal(isMenuItemImplemented('service-logs'), true)
   assert.equal(isMenuItemImplemented('support'), true)
   assert.equal(isMenuItemImplemented('notifications'), false)
-  assert.ok(FUTURE_MENU_LEAVES[MENU_GROUP.OPERATIONS].some((l) => l.id === 'notifications'))
-  assert.ok(!FUTURE_MENU_LEAVES[MENU_GROUP.OPERATIONS]?.some((l) => l.id === 'sessions'))
-  assert.ok(FUTURE_MENU_LEAVES[MENU_GROUP.ADMINISTRATION].some((l) => l.id === 'audit'))
+  assert.ok(FUTURE_MENU_LEAVES[MENU_GROUP.VENUE].some((l) => l.id === 'notifications'))
+  assert.ok(!FUTURE_MENU_LEAVES[MENU_GROUP.VENUE]?.some((l) => l.id === 'sessions'))
+  assert.ok(FUTURE_MENU_LEAVES[MENU_GROUP.ORGANIZATION].some((l) => l.id === 'audit'))
   assert.equal(
     MENU_LEAF_CATALOG.filter((l) => !l.implemented).length,
     Object.values(FUTURE_MENU_LEAVES).flat().length,

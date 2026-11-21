@@ -12,7 +12,7 @@ test('tenant emergency patch is not sent until fleet scope is confirmed', async 
     }
   });
   await signInAsFleetAdmin(page);
-  await openMenuItem(page, 'device-fleet', 'menu-fleet');
+  await openMenuItem(page, 'fleet', 'menu-fleet');
   await expect(page.getByRole('heading', { name: 'Fleet' })).toBeVisible();
 
   await page.getByTestId('emergency-patch-fleet').click();
@@ -48,7 +48,7 @@ test('one-device emergency patch posts instanceId and does not ask for fleet con
     }
   });
   await signInAsFleetAdmin(page);
-  await openMenuItem(page, 'device-fleet', 'menu-fleet');
+  await openMenuItem(page, 'fleet', 'menu-fleet');
   await page.getByTestId('fleet-view-list').click();
   await page.getByTestId('emergency-patch-fleet').click();
   await page.getByTestId('emergency-patch-version').fill('1.2.2-hotfix');
@@ -70,7 +70,7 @@ test('provision sends the commissioning record with the golden image', async ({ 
     }
   });
   await signInAsFleetAdmin(page);
-  await openMenuItem(page, 'device-fleet', 'menu-fleet');
+  await openMenuItem(page, 'fleet', 'menu-fleet');
   await page.getByTestId('register-device').click();
   await page.getByTestId('register-compute-serial').fill('BA-COMPUTE-E2E-COMM');
   await page.getByTestId('register-golden-image').fill('');

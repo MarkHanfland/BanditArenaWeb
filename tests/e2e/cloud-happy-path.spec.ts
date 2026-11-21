@@ -12,7 +12,7 @@ test('enrollment happy path: list users and add user', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsVenueAdmin(page);
 
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByText('Alex Runner')).toBeVisible();
   await page.getByTestId('add-user').click();
   await page.getByTestId('add-user-name').fill('New Demo User');
@@ -31,7 +31,7 @@ test('enrollment activate then start session for a pending user', async ({ page 
   // Wait for device ping + media auto-select before Users page startSession.
   await expect(page.getByTestId('header-media-select')).toHaveValue(/Alpine Trail/);
 
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByText('Jordan Pending')).toBeVisible();
   await page.getByTestId('activate-user-demo-002').click();
   await expect(page.getByTestId('enrollment-message')).toContainText('Jordan Pending is now active');
@@ -48,7 +48,7 @@ test('enrollment suspend blocks a later cloud session start', async ({ page }) =
   await mockCloudApi(page, fixture);
   await signInAsVenueAdmin(page);
 
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await page.getByTestId('suspend-user-demo-001').click();
   await expect(page.getByTestId('enrollment-message')).toContainText('Alex Runner is now suspended');
   await expect(page.getByTestId('start-session-user-demo-001')).toBeDisabled();
@@ -60,7 +60,7 @@ test('session start on the device console starts the local session for an active
 
   await expect(page.getByTestId('header-media-select')).toHaveValue(/Alpine Trail/);
 
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByText('Alex Runner')).toBeVisible();
   await page.getByTestId('start-session-user-demo-001').click();
   await expect(page.getByTestId('menu-venue')).toHaveClass(/Mui-selected/);
@@ -72,7 +72,7 @@ test('SW-090: enrollment details shows safety profile when exposed', async ({ pa
   await mockCloudApi(page);
   await signInAsVenueAdmin(page);
 
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByText('Alex Runner')).toBeVisible();
   await page.getByRole('row', { name: /Alex Runner/ }).getByRole('button', { name: 'Details' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
@@ -84,7 +84,7 @@ test('session start is blocked by the license gate for a non-active user', async
   await mockCloudApi(page);
   await signInAsVenueAdmin(page);
 
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByText('Jordan Pending')).toBeVisible();
   await expect(page.getByTestId('start-session-user-demo-002')).toBeDisabled();
 });
@@ -93,7 +93,7 @@ test('content publish flow adds a VR title', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsVenueAdmin(page);
 
-  await openMenuItem(page, 'content', 'menu-media');
+  await openMenuItem(page, 'venue', 'menu-media');
   await expect(page.getByRole('heading', { name: 'Media' })).toBeVisible();
   await page.getByTestId('create-media').click();
   await page.getByLabel('Name').fill('Desert Dash');
@@ -106,7 +106,7 @@ test('media royalties tab shows play-time report', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsVenueAdmin(page);
 
-  await openMenuItem(page, 'content', 'menu-media');
+  await openMenuItem(page, 'venue', 'menu-media');
   await page.getByTestId('media-tab-royalties').click();
   await expect(page.getByTestId('media-royalties-table')).toBeVisible();
   await expect(page.getByText('Alpine Trail')).toBeVisible();
@@ -120,7 +120,7 @@ test('SW-089: media cover upload uses asset-upload-token and objectKey PATCH onl
   await mockCloudApi(page, fixture);
   await signInAsVenueAdmin(page);
 
-  await openMenuItem(page, 'content', 'menu-media');
+  await openMenuItem(page, 'venue', 'menu-media');
   await expect(page.getByRole('heading', { name: 'Media' })).toBeVisible();
   await page.getByTestId('edit-media-m1').click();
 
@@ -152,7 +152,7 @@ test('fleet register flow provisions a device', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsFleetAdmin(page);
 
-  await openMenuItem(page, 'device-fleet', 'menu-fleet');
+  await openMenuItem(page, 'fleet', 'menu-fleet');
   await expect(page.getByRole('heading', { name: 'Fleet' })).toBeVisible();
   await page.getByTestId('register-device').click();
   await expect(page.getByRole('dialog', { name: 'Provision Device' }).getByTestId('machine-glb-placeholder')).toBeVisible();
@@ -167,7 +167,7 @@ test('fleet activate flow activates a provisioned device', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsFleetAdmin(page);
 
-  await openMenuItem(page, 'device-fleet', 'menu-fleet');
+  await openMenuItem(page, 'fleet', 'menu-fleet');
   // Click the unit name: the centre of the row is the "Public booking" toggle, which
   // deliberately does not select the row (stopPropagation).
   const stagingRow = page.getByTestId('fleet-row-i-provisioned');
@@ -182,7 +182,7 @@ test('reservation grid books an open slot and cancels a booked one', async ({ pa
   await mockCloudApi(page);
   await signInAsVenueAdmin(page);
 
-  await openMenuItem(page, 'operations', 'menu-reservations');
+  await openMenuItem(page, 'venue', 'menu-reservations');
   await expect(page.getByRole('heading', { name: 'Reservations' })).toBeVisible();
   await expect(page.getByTestId('reservation-grid')).toBeVisible();
 
@@ -203,7 +203,7 @@ test('staff assign role records a venue operator', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'operations', 'menu-staff');
+  await openMenuItem(page, 'venue', 'menu-staff');
   await expect(page.getByRole('heading', { name: 'Staff' })).toBeVisible();
   await page.getByTestId('staff-principal').fill('op@example.com');
   await page.getByTestId('staff-assign').click();
@@ -215,7 +215,7 @@ test('billing issue and revoke license', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsFleetAdmin(page);
 
-  await openMenuItem(page, 'business', 'menu-billing');
+  await openMenuItem(page, 'organization', 'menu-billing');
   await expect(page.getByRole('heading', { name: 'Commerce' })).toBeVisible();
   await page.getByTestId('commerce-tab-licensing').click();
   await expect(page.getByTestId('license-plan-catalog')).toBeVisible();
@@ -233,7 +233,7 @@ test('commerce offerings BOM and revenue tabs', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'business', 'menu-billing');
+  await openMenuItem(page, 'organization', 'menu-billing');
   await expect(page.getByTestId('commerce-offerings-table')).toBeVisible();
   await expect(page.getByText('BA-CORE-BUNDLE')).toBeVisible();
   await expect(page.getByText('BA-PRO-BUNDLE')).toBeVisible();
@@ -251,7 +251,7 @@ test('commerce spare order submits for a device', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'business', 'menu-billing');
+  await openMenuItem(page, 'organization', 'menu-billing');
   await page.getByTestId('commerce-create-order').click();
   // Default SKU is BA-SPARE-MEMBRANE; MUI Select puts data-testid on the hidden native input.
   await expect(page.getByTestId('order-sku')).toHaveValue('BA-SPARE-MEMBRANE');
@@ -264,7 +264,7 @@ test('commerce multi-unit quote does not create an order', async ({ page }) => {
   await mockCloudApi(page, fixture);
   await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'business', 'menu-billing');
+  await openMenuItem(page, 'organization', 'menu-billing');
   await page.getByTestId('commerce-tab-quotes').click();
   await page.getByTestId('commerce-create-quote').click();
   await expect(page.getByTestId('quote-sku')).toHaveValue('BA-CORE-BUNDLE');
@@ -283,7 +283,7 @@ test('billing close cycle and reconcile', async ({ page }) => {
   await mockCloudApi(page, fixture);
   await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'business', 'menu-billing');
+  await openMenuItem(page, 'organization', 'menu-billing');
   await page.getByTestId('commerce-tab-cycles').click();
   await page.getByTestId('commerce-close-cycle').click();
   await expect(page.getByTestId('billing-message')).toContainText('Cycle cyc-');
@@ -358,7 +358,7 @@ test('maintenance records an event for the selected device', async ({ page }) =>
   await mockCloudApi(page);
   await signInAsFleetAdmin(page);
 
-  await openMenuItem(page, 'device-fleet', 'menu-fleet');
+  await openMenuItem(page, 'fleet', 'menu-fleet');
   await expect(page.getByRole('heading', { name: 'Fleet' })).toBeVisible();
   await page.getByTestId('fleet-row-i1').click();
   await page.getByTestId('fleet-tab-maintenance').click();
@@ -372,7 +372,7 @@ test('fleet demo shows Neon Circuit map and financial rollup', async ({ page }) 
   await mockCloudApi(page);
   await signInAsFleetAdmin(page);
 
-  await openMenuItem(page, 'device-fleet', 'menu-fleet');
+  await openMenuItem(page, 'fleet', 'menu-fleet');
   await expect(page.getByTestId('fleet-map')).toBeVisible();
   await expect(page.getByTestId('fleet-map-unavailable')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Neon Circuit' })).toBeVisible();
@@ -401,7 +401,7 @@ test('TR-OBS-002: a failed cloud call shows its correlation reference', async ({
     });
   });
   await signInAsVenueAdmin(page);
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByText('Reference: 4bf92f3577b34da6a3ce929d0e0e4736').first()).toBeVisible();
   expect(traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
 });

@@ -1,5 +1,10 @@
 import { isCloudDeployment } from '../config/runtime.js'
-import { MENU_GROUP, MENU_LEAF_CATALOG } from '../nav/consoleMenu.js'
+import {
+  MENU_GROUP,
+  MENU_LEAF_CATALOG,
+  MENU_IDS_BY_SCOPE,
+  isVenueScopedMenuId,
+} from '../nav/consoleMenu.js'
 
 export const ROLE_OPERATOR = 'operator'
 export const ROLE_TECHNICIAN = 'technician'
@@ -16,38 +21,23 @@ export const ROLE_SUPPORT = 'support'
 /** Cloud user with no staff group: no cloud menus (fail closed). */
 export const ROLE_NONE = 'none'
 
-const leafIdsInGroups = (...groupIds) =>
-  MENU_LEAF_CATALOG.filter((leaf) => groupIds.includes(leaf.groupId)).map((leaf) => leaf.id)
-
 const DEVICE_MENU_IDS = []
 
-/**
- * Cloud menus per Cognito group. The staff website is only the cloud console.
- * Machine live view, safety stop, services, and config are on the venue dashboard.
- */
-const VENUE_CLOUD = leafIdsInGroups(MENU_GROUP.OPERATIONS, MENU_GROUP.CONTENT).filter((id) => id !== 'onboarding')
-/** Usage shows Cloud Administrator only its notification panel (Domain 14). */
-const CLOUD_ADMIN_CLOUD = [
-  ...VENUE_CLOUD,
-  ...leafIdsInGroups(MENU_GROUP.BUSINESS, MENU_GROUP.ADMINISTRATION),
-  'usage',
-]
-/** Commerce shows Fleet Administrator only its Licensing tab (Domain 06). */
+const VENUE_MENU = [...MENU_IDS_BY_SCOPE.venue]
+const ROOT_ORG = [...MENU_IDS_BY_SCOPE.root]
+const FLEET_MENU = [...MENU_IDS_BY_SCOPE.fleet]
+
+const VENUE_CLOUD = VENUE_MENU
+const CLOUD_ADMIN_CLOUD = [...VENUE_CLOUD, ...ROOT_ORG.filter((id) => id !== 'onboarding')]
 const FLEET_ADMIN_CLOUD = [
-  ...leafIdsInGroups(MENU_GROUP.DEVICE_FLEET, MENU_GROUP.ANALYTICS),
-  ...leafIdsInGroups(MENU_GROUP.ADMINISTRATION).filter((id) => id !== 'audit'),
+  ...FLEET_MENU,
   'billing',
+  'usage',
+  'service-logs',
   'venue-hours',
 ]
-/** Field Service Technician: support and diagnostics only (Domains 12, 13, 17). */
 const TECHNICIAN_CLOUD = ['support', 'diagnostics']
-/** Integration Developer: read-only on Domains 03, 04, 09, 10, 11. */
 const DEVELOPER_CLOUD = ['reservations', 'users', 'staff', 'sessions', 'usage']
-/**
- * FR-SW-AUTH-012 tenant staff roles. Account Owner: every venue page plus agreements and
- * billing and staff delegation, no fleet or catalog writes. Billing Admin: billing only.
- * Front Desk: reservations, check-in, and Player lookup and enrollment.
- */
 const ACCOUNT_OWNER_CLOUD = [...VENUE_CLOUD, 'onboarding', 'billing', 'usage', 'audit']
 const BILLING_ADMIN_CLOUD = ['billing']
 const FRONT_DESK_CLOUD = ['reservations', 'users', 'incidents']
@@ -86,6 +76,19 @@ const GROUP_ROLE = {
   'bandit-support': ROLE_SUPPORT,
 }
 
+const ALWAYS_VENUE_UNLOCK_GROUPS = new Set([
+  'bandit-cloud-admin',
+  'bandit-venue-admin',
+  'bandit-account-owner',
+  'bandit-front-desk',
+  'bandit-operator',
+])
+
+export function fleetVenueGated(groups = []) {
+  if (!groups.includes('bandit-fleet-admin')) return false
+  return !groups.some((g) => ALWAYS_VENUE_UNLOCK_GROUPS.has(g))
+}
+
 export function extractGroupsFromUser(user) {
   if (Array.isArray(user?.groups)) {
     return user.groups.filter(Boolean)
@@ -103,14 +106,12 @@ export function extractGroupsFromUser(user) {
   return []
 }
 
-/** Highest role, for labels; menus come from every group the user holds (getAllowedMenuIds). */
 const ROLE_ORDER = [
   ROLE_CLOUD_ADMIN, ROLE_FLEET_ADMIN, ROLE_ACCOUNT_OWNER, ROLE_VENUE_ADMIN, ROLE_BILLING_ADMIN,
   ROLE_FRONT_DESK, ROLE_INSTRUCTOR, ROLE_TECHNICIAN, ROLE_DEVELOPER, ROLE_ORG_ADMIN,
   ROLE_SUPPORT, ROLE_OPERATOR,
 ]
 
-/** Roles the user holds, from their Cognito groups. */
 export function userRoles(user) {
   const roles = new Set(extractGroupsFromUser(user).map((g) => GROUP_ROLE[g]).filter(Boolean))
   return ROLE_ORDER.filter((r) => roles.has(r))
@@ -119,21 +120,13 @@ export function userRoles(user) {
 export function deriveUserRole(user) {
   const roles = userRoles(user)
   if (roles.length) return roles[0]
-  // FR-SW-UI-014: a cloud user with no staff group sees no cloud menus (fail closed). On a
-  // device console with authentication off (lab), the local bypass user is an Operator.
   return isCloudDeployment() ? ROLE_NONE : ROLE_OPERATOR
 }
 
-/**
- * FR-SW-UI-018 landing: the first page of the user's primary role. A role not listed lands on
- * its first permitted page. Venue Administrator lands on the venue dashboard. Account Owner
- * lands on Onboarding until the checklist is complete, then Reservations. Field Service
- * Technician lands on Support.
- */
 const ROLE_LANDING = {
   [ROLE_OPERATOR]: 'venue',
   [ROLE_VENUE_ADMIN]: 'venue',
-  [ROLE_CLOUD_ADMIN]: 'venue',
+  [ROLE_CLOUD_ADMIN]: 'accounts',
   [ROLE_FRONT_DESK]: 'reservations',
   [ROLE_ACCOUNT_OWNER]: 'onboarding',
   [ROLE_BILLING_ADMIN]: 'billing',
@@ -142,7 +135,7 @@ const ROLE_LANDING = {
 }
 
 export function landingMenuId(user, options = {}) {
-  const allowed = getAllowedMenuIds(user)
+  const allowed = getAllowedMenuIds(user, options)
   const leaves = new Map(MENU_LEAF_CATALOG.map((leaf) => [leaf.id, leaf]))
   const usable = (id) => allowed.includes(id) && leaves.get(id)?.implemented !== false
   if (deriveUserRole(user) === ROLE_ACCOUNT_OWNER && usable('onboarding')) {
@@ -154,38 +147,36 @@ export function landingMenuId(user, options = {}) {
   return MENU_LEAF_CATALOG.find((leaf) => usable(leaf.id))?.id || null
 }
 
-/** FR-SW-UI-014: the union of the menus every one of the user's roles permits. */
-export function getAllowedMenuIds(user) {
+export function getAllowedMenuIds(user, options = {}) {
+  const groups = extractGroupsFromUser(user)
   const roles = userRoles(user)
   const effective = roles.length ? roles : [deriveUserRole(user)]
-  return [...new Set(effective.flatMap((r) => ROLE_PERMISSIONS[r] || []))]
+  const union = [...new Set(effective.flatMap((r) => ROLE_PERMISSIONS[r] || []))]
+  return applyVenueScopeGate(union, groups, options.venueId)
 }
 
-/**
- * FR-SW-UI-014 (device chrome): true when the user holds any Local Device menu. Only these
- * roles see the device status band (Player/Media, speeds, Start Session) and the header
- * Safety Stop. Front Desk, Account Owner, Billing Admin, and Integration Developer have no
- * Local Device menu, so those controls are hidden rather than shown disabled.
- */
+function applyVenueScopeGate(menuIds, groups, venueId) {
+  if (!fleetVenueGated(groups) || venueId) return menuIds
+  return menuIds.filter((id) => !isVenueScopedMenuId(id))
+}
+
 export function canOperateDevice(user) {
   const allowed = new Set(getAllowedMenuIds(user))
   return DEVICE_MENU_IDS.some((id) => allowed.has(id))
 }
 
-export function filterMenuGroups(menuGroups, user) {
-  const allowedIds = new Set(getAllowedMenuIds(user))
+export function filterMenuGroups(menuGroups, user, options = {}) {
+  const groups = extractGroupsFromUser(user)
+  const allowedIds = new Set(getAllowedMenuIds(user, { venueId: options.venueId }))
+  const gated = fleetVenueGated(groups) && !options.venueId
   return menuGroups
     .map((group) => ({
       ...group,
       items: group.items.filter((item) => allowedIds.has(item.id)),
     }))
-    .filter((group) => group.items.length > 0)
+    .filter((group) => group.items.length > 0 && !(gated && group.id === MENU_GROUP.VENUE))
 }
 
-/**
- * Which sides of FR-SW-AUTH-010 a user can act on, for pages that combine
- * business and fleet routes. Mirrors the server's ownership rule.
- */
 export function cloudCapabilities(user) {
   const groups = extractGroupsFromUser(user)
   const has = (g) => groups.includes(g)

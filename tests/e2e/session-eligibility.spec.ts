@@ -21,7 +21,7 @@ test('an ineligible Player is refused before the device session starts', async (
   await mockConsoleApis(page, fixture);
   await signInAsVenueAdmin(page);
   await expect(page.getByTestId('header-media-select')).toHaveValue(/Alpine Trail/);
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await page.getByTestId('start-session-user-short').click();
   await expect(page.getByTestId('enrollment-message')).toContainText('Height is outside this model');
   expect(starts).toBe(0);

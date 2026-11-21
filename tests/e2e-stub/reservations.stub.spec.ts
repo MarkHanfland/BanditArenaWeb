@@ -12,7 +12,7 @@ test.beforeEach(async () => { await resetData(); });
 async function openDay(page, date: string) {
   await forwardCloud(page);
   await signInAsVenueAdmin(page);
-  await openMenuItem(page, 'operations', 'menu-reservations');
+  await openMenuItem(page, 'venue', 'menu-reservations');
   await expect(page.getByRole('heading', { name: 'Reservations' })).toBeVisible();
   await page.getByTestId('reservation-date').fill(date);
   await expect(page.getByTestId('reservation-grid')).toBeVisible();

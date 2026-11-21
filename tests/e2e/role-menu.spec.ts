@@ -10,49 +10,38 @@ type RoleCase = {
   notExpected: string[];
 };
 
-// Cloud menus follow FR-SW-AUTH-010: business pages (Cloud Administrator ⊇ Venue
-// Administrator) and fleet pages (Fleet Administrator ⊇ Field Service Technician).
+// Cloud menus follow FR-SW-AUTH-010 and the venue / fleet / organization console levels.
 const roleCases: RoleCase[] = [
   {
     roleId: 'operator',
-    expected: ['menu-venue', 'menu-group-operations'],
+    expected: ['menu-venue', 'menu-group-venue'],
     expectedDisabled: [],
     notExpected: [
       'menu-dashboard',
       'menu-treadmill',
-      'menu-config',
-      'menu-services',
       'menu-users',
       'menu-fleet',
       'menu-billing',
       'menu-media',
       'menu-staff',
       'menu-sessions',
-      'menu-group-device-fleet',
-      'menu-group-administration',
+      'menu-group-fleet',
+      'menu-group-organization',
     ],
   },
   {
     roleId: 'technician',
-    expected: ['menu-group-device-fleet', 'menu-support'],
+    expected: ['menu-group-fleet', 'menu-support'],
     expectedDisabled: ['menu-diagnostics'],
     notExpected: [
       'menu-dashboard',
-      'menu-services',
-      'menu-config',
       'menu-fleet',
-      'menu-firmware',
       'menu-media',
       'menu-usage',
       'menu-billing',
       'menu-users',
-      'menu-staff',
-      'menu-sessions',
-      'menu-group-operations',
-      'menu-group-content',
-      'menu-group-business',
-      'menu-group-analytics',
-      'menu-group-administration',
+      'menu-group-venue',
+      'menu-group-organization',
     ],
   },
   {
@@ -65,8 +54,7 @@ const roleCases: RoleCase[] = [
       'menu-staff',
       'menu-sessions',
       'menu-incidents',
-      'menu-group-operations',
-      'menu-group-content',
+      'menu-group-venue',
     ],
     expectedDisabled: ['menu-notifications', 'menu-media-uploads', 'menu-session-recordings', 'menu-cohorts'],
     notExpected: [
@@ -77,10 +65,8 @@ const roleCases: RoleCase[] = [
       'menu-service-logs',
       'menu-onboarding',
       'menu-dashboard',
-      'menu-group-device-fleet',
-      'menu-group-business',
-      'menu-group-analytics',
-      'menu-group-administration',
+      'menu-group-fleet',
+      'menu-group-organization',
     ],
   },
   {
@@ -90,16 +76,26 @@ const roleCases: RoleCase[] = [
       'menu-usage',
       'menu-billing',
       'menu-service-logs',
-      'menu-venue-hours',
-      'menu-group-device-fleet',
-      'menu-group-analytics',
-      'menu-group-administration',
+      'menu-group-fleet',
+      'menu-group-organization',
       'menu-support',
+      'sidebar-venue-prompt',
     ],
-    expectedDisabled: ['menu-firmware', 'menu-diagnostics', 'menu-roles'],
-    // Fleet Administrator owns Venue hours (rolePermissions FLEET_ADMIN_CLOUD), so the
-    // Operations group is present with that single page; every other operations page is not.
-    notExpected: ['menu-users', 'menu-sessions', 'menu-media', 'menu-staff', 'menu-accounts', 'menu-reservations', 'menu-audit', 'menu-onboarding', 'menu-venue'],
+    expectedDisabled: ['menu-firmware', 'menu-diagnostics'],
+    notExpected: [
+      'menu-users',
+      'menu-sessions',
+      'menu-media',
+      'menu-staff',
+      'menu-accounts',
+      'menu-reservations',
+      'menu-audit',
+      'menu-onboarding',
+      'menu-venue',
+      'menu-venue-hours',
+      'menu-group-venue',
+      'menu-roles',
+    ],
   },
   {
     roleId: 'cloudAdmin',
@@ -113,45 +109,42 @@ const roleCases: RoleCase[] = [
       'menu-accounts',
       'menu-usage',
       'menu-service-logs',
-      'menu-group-operations',
-      'menu-group-content',
-      'menu-group-business',
-      'menu-group-administration',
+      'menu-group-venue',
+      'menu-group-organization',
     ],
     expectedDisabled: ['menu-subscriptions', 'menu-roles', 'menu-audit'],
-    notExpected: ['menu-fleet', 'menu-group-device-fleet', 'menu-onboarding'],
+    notExpected: ['menu-fleet', 'menu-group-fleet', 'menu-onboarding'],
   },
-  // FR-SW-UI-014 / FR-SW-AUTH-012 tenant staff roles (cloud-only: no Local Device menus).
   {
     roleId: 'accountOwner',
     expected: [
       'menu-venue', 'menu-onboarding', 'menu-users', 'menu-reservations', 'menu-staff', 'menu-sessions', 'menu-incidents', 'menu-media',
-      'menu-billing', 'menu-usage', 'menu-group-operations', 'menu-group-business',
+      'menu-billing', 'menu-usage', 'menu-group-venue', 'menu-group-organization',
     ],
     expectedDisabled: ['menu-audit', 'menu-cohorts', 'menu-notifications'],
-    notExpected: ['menu-dashboard', 'menu-fleet', 'menu-accounts', 'menu-service-logs', 'menu-group-device-fleet'],
+    notExpected: ['menu-dashboard', 'menu-fleet', 'menu-accounts', 'menu-service-logs', 'menu-group-fleet'],
   },
   {
     roleId: 'billingAdmin',
-    expected: ['menu-billing', 'menu-group-business'],
+    expected: ['menu-billing', 'menu-group-organization'],
     expectedDisabled: [],
-    notExpected: ['menu-dashboard', 'menu-users', 'menu-reservations', 'menu-staff', 'menu-fleet', 'menu-accounts', 'menu-group-operations'],
+    notExpected: ['menu-dashboard', 'menu-users', 'menu-reservations', 'menu-staff', 'menu-fleet', 'menu-accounts', 'menu-group-venue'],
   },
   {
     roleId: 'frontDesk',
-    expected: ['menu-reservations', 'menu-users', 'menu-incidents', 'menu-group-operations'],
+    expected: ['menu-reservations', 'menu-users', 'menu-incidents', 'menu-group-venue'],
     expectedDisabled: [],
-    notExpected: ['menu-dashboard', 'menu-venue', 'menu-staff', 'menu-sessions', 'menu-billing', 'menu-media', 'menu-fleet', 'menu-onboarding', 'menu-group-business', 'menu-group-device-fleet'],
+    notExpected: ['menu-dashboard', 'menu-venue', 'menu-staff', 'menu-sessions', 'menu-billing', 'menu-media', 'menu-fleet', 'menu-onboarding', 'menu-group-organization', 'menu-group-fleet'],
   },
   {
     roleId: 'orgAdmin',
-    expected: ['menu-organizations', 'menu-group-business'],
+    expected: ['menu-organizations', 'menu-group-organization'],
     expectedDisabled: ['menu-organizations'],
-    notExpected: ['menu-dashboard', 'menu-users', 'menu-reservations', 'menu-billing', 'menu-fleet', 'menu-group-operations'],
+    notExpected: ['menu-dashboard', 'menu-users', 'menu-reservations', 'menu-billing', 'menu-fleet', 'menu-group-venue'],
   },
   {
     roleId: 'instructor',
-    expected: ['menu-cohorts', 'menu-group-operations'],
+    expected: ['menu-cohorts', 'menu-group-venue'],
     expectedDisabled: ['menu-cohorts'],
     notExpected: ['menu-dashboard', 'menu-users', 'menu-reservations', 'menu-staff', 'menu-billing', 'menu-fleet'],
   },
@@ -159,7 +152,7 @@ const roleCases: RoleCase[] = [
     roleId: 'support',
     expected: [],
     expectedDisabled: [],
-    notExpected: ['menu-dashboard', 'menu-users', 'menu-reservations', 'menu-fleet', 'menu-billing', 'menu-group-operations'],
+    notExpected: ['menu-dashboard', 'menu-users', 'menu-reservations', 'menu-fleet', 'menu-billing', 'menu-group-venue'],
   },
 ];
 
@@ -193,3 +186,20 @@ for (const roleCase of roleCases) {
     }
   });
 }
+
+test('Fleet Administrator unlocks venue hours after choosing a venue', async ({ page }) => {
+  await mockConsoleApis(page);
+  const user = resolveE2eAdminUser('fleetAdmin');
+  await page.goto('/?e2eAuthBypass=true');
+  await page.getByTestId('login-username').fill(user.username);
+  await page.getByTestId('login-password').fill(user.password);
+  await page.getByLabel('Role').click();
+  await page.getByRole('option', { name: user.label }).click();
+  await page.getByTestId('login-submit').click();
+  await expect(page.getByTestId('menu-venue-hours')).toHaveCount(0);
+  await page.getByTestId('header-venue').click();
+  await page.getByTestId('header-venue-venue-demo-001').click();
+  await expandAllMenuGroups(page);
+  await expect(page.getByTestId('menu-group-venue')).toBeVisible();
+  await expect(page.getByTestId('menu-venue-hours')).toBeVisible();
+});

@@ -48,7 +48,7 @@ test.describe('customer billing roles land on their own invoices', () => {
         }),
       }));
       await signInAs(page, roleId);
-      await expandMenuGroup(page, 'business');
+      await expandMenuGroup(page, 'organization');
       await page.getByTestId('menu-billing').click();
       await expect(page.getByRole('heading', { name: 'Payments & Billing' })).toBeVisible();
       await expect(page.getByTestId('commerce-tab-invoices')).toHaveAttribute('aria-selected', 'true');
@@ -60,7 +60,7 @@ test.describe('customer billing roles land on their own invoices', () => {
   test('cloud admin still sees the internal Commerce page', async ({ page }) => {
     await mockConsoleApis(page);
     await signInAs(page, 'cloudAdmin');
-    await expandMenuGroup(page, 'business');
+    await expandMenuGroup(page, 'organization');
     await page.getByTestId('menu-billing').click();
     await expect(page.getByRole('heading', { name: 'Commerce' })).toBeVisible();
     await expect(page.getByTestId('commerce-tab-invoices')).toHaveCount(0);
@@ -73,10 +73,11 @@ const JOURNEYS = [
   { role: 'frontDesk', lands: 'menu-reservations', heading: 'Reservations', sees: ['menu-reservations', 'menu-users', 'menu-incidents'], hidden: ['menu-venue-hours', 'menu-staff', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
   { role: 'accountOwner', lands: 'menu-onboarding', heading: 'Onboarding', sees: ['menu-onboarding', 'menu-reservations', 'menu-venue-hours', 'menu-staff', 'menu-billing'], hidden: ['menu-fleet', 'menu-dashboard', 'menu-treadmill'] },
   { role: 'billingAdmin', lands: 'menu-billing', heading: 'Payments & Billing', sees: ['menu-billing'], hidden: ['menu-reservations', 'menu-fleet', 'menu-dashboard', 'menu-staff'] },
-  { role: 'fleetAdmin', lands: 'menu-fleet', heading: 'Fleet', sees: ['menu-fleet', 'menu-dashboard'], hidden: ['menu-reservations', 'menu-staff'] },
+  { role: 'fleetAdmin', lands: 'menu-fleet', heading: 'Fleet', sees: ['menu-fleet'], hidden: ['menu-reservations', 'menu-staff', 'menu-dashboard', 'menu-venue-hours'] },
+  { role: 'cloudAdmin', lands: 'menu-accounts', heading: 'Customers / Operators / Venues', sees: ['menu-accounts', 'menu-venue', 'menu-billing'], hidden: ['menu-fleet', 'menu-dashboard'] },
   { role: 'venueAdmin', lands: 'menu-venue', heading: 'Venue dashboard', sees: ['menu-venue', 'menu-reservations', 'menu-venue-hours'], hidden: ['menu-billing', 'menu-fleet', 'menu-dashboard'] },
   { role: 'operator', lands: 'menu-venue', heading: 'Venue dashboard', sees: ['menu-venue'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
-  { role: 'technician', lands: 'menu-support', heading: 'Support', sees: ['menu-support', 'menu-dashboard', 'menu-diagnostics'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet'] },
+  { role: 'technician', lands: 'menu-support', heading: 'Support', sees: ['menu-support'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
 ] as const;
 
 test.describe('FR-SW-UI-015 Front Desk camera scan and Operator bind code', () => {
@@ -91,12 +92,12 @@ test.describe('FR-SW-UI-015 Front Desk camera scan and Operator bind code', () =
     await expect(page.getByTestId('pass-scan-dialog')).toHaveCount(0);
   });
 
-  test('Operator Dashboard shows a 6-digit Player bind code', async ({ page }) => {
+  test('Operator lands on the venue dashboard with a minimal venue menu', async ({ page }) => {
     await mockConsoleApis(page);
     await signInAs(page, 'operator');
-    await expect(page.getByTestId('session-bind-code')).toBeVisible();
-    await expect(page.getByTestId('session-bind-digits')).toHaveText('123 456');
-    await expect(page.getByTestId('session-bind-ttl')).toContainText('s left');
+    await expect(page.getByRole('heading', { name: 'Venue dashboard' })).toBeVisible();
+    await expect(page.getByTestId('menu-venue')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByTestId('menu-reservations')).toHaveCount(0);
   });
 });
 

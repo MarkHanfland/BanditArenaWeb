@@ -12,7 +12,7 @@ test.beforeEach(async () => { await resetData(); });
 async function openMedia(page) {
   await forwardCloud(page);
   await signInAsVenueAdmin(page);
-  await openMenuItem(page, 'content', 'menu-media');
+  await openMenuItem(page, 'venue', 'menu-media');
   await expect(page.getByRole('heading', { name: 'Media', exact: true })).toBeVisible();
 }
 

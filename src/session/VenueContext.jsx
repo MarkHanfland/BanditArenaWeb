@@ -1,7 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { FormControl, MenuItem, Select } from '@mui/material'
+import { Alert, FormControl, MenuItem, Select, Typography } from '@mui/material'
 import { getConfig } from '../api/device'
 import { listVenues } from '../api/cloud'
+import { fleetVenueGated } from '../auth/rolePermissions'
 
 const VenueContext = createContext(null)
 
@@ -46,17 +47,19 @@ export function VenueProvider({ children, username, groups = [], deviceOnline = 
 
   const tenantWide = groups.some((group) => TENANT_WIDE.has(group))
 
+  const deferDefaultVenue = fleetVenueGated(groups)
+
   const choose = useCallback((nextId, venueList, lock) => {
     const allowed = venueList.filter((venue) => venue?.venueId)
     const stored = readStored(username)
     const pick = allowed.find((venue) => venue.venueId === nextId)
       || allowed.find((venue) => venue.venueId === stored)
-      || allowed[0]
+      || (deferDefaultVenue ? null : allowed[0])
       || null
     setVenueIdState(pick?.venueId || '')
-    setLocked(lock || allowed.length <= 1)
+    setLocked(lock || (!deferDefaultVenue && allowed.length <= 1))
     if (pick?.venueId) writeStored(username, pick.venueId)
-  }, [username])
+  }, [deferDefaultVenue, username])
 
   useEffect(() => {
     const onTenant = () => setRevision((value) => value + 1)
@@ -113,9 +116,31 @@ export function useVenue() {
   return useContext(VenueContext)
 }
 
-export function HeaderVenueSelect() {
+/** Keeps menu filtering in sync with the selected venue (Fleet Administrator gating). */
+export function VenueScopeSync({ onVenueId }) {
   const venueCtx = useVenue()
-  if (!venueCtx || venueCtx.locked || venueCtx.venues.length < 2) return null
+  useEffect(() => {
+    onVenueId?.(venueCtx?.venueId || '')
+  }, [onVenueId, venueCtx?.venueId])
+  return null
+}
+
+export function SidebarVenuePrompt() {
+  const venueCtx = useVenue()
+  if (!venueCtx?.ready || venueCtx.venueId || venueCtx.venues.length === 0) return null
+  return (
+    <Alert severity="info" sx={{ mx: 1, mt: 1, mb: 0.5 }} data-testid="sidebar-venue-prompt">
+      <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>This venue</Typography>
+      Choose a venue to open site tools and hours.
+    </Alert>
+  )
+}
+
+export function HeaderVenueSelect({ forceVisible = false }) {
+  const venueCtx = useVenue()
+  if (!venueCtx) return null
+  if (!forceVisible && (venueCtx.locked || venueCtx.venues.length < 2)) return null
+  if (forceVisible && venueCtx.venues.length < 1) return null
   return (
     <FormControl size="small" sx={{ minWidth: 200 }}>
       <Select

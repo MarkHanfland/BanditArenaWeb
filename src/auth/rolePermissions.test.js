@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canOperateDevice, cloudCapabilities, deriveUserRole, getAllowedMenuIds, landingMenuId } from './rolePermissions.js'
+import {
+  canOperateDevice,
+  cloudCapabilities,
+  deriveUserRole,
+  fleetVenueGated,
+  getAllowedMenuIds,
+  landingMenuId,
+} from './rolePermissions.js'
 
 const as = (...groups) => ({ groups })
 const menus = (...groups) => new Set(getAllowedMenuIds(as(...groups)))
@@ -80,7 +87,7 @@ test('each role lands on the page its job needs', () => {
   const landing = {
     'bandit-operator': 'venue',
     'bandit-venue-admin': 'venue',
-    'bandit-cloud-admin': 'venue',
+    'bandit-cloud-admin': 'accounts',
     'bandit-front-desk': 'reservations',
     'bandit-account-owner': 'onboarding',
     'bandit-billing-admin': 'billing',
@@ -99,4 +106,14 @@ test('the primary role decides the landing for a user with several roles', () =>
 
 test('FR-SW-UI-016: a finished checklist sends the Account Owner to Reservations', () => {
   assert.equal(landingMenuId(as('bandit-account-owner'), { onboardingComplete: true }), 'reservations')
+})
+
+test('Fleet Administrator venue menus stay hidden until a venue is chosen', () => {
+  assert.equal(fleetVenueGated(['bandit-fleet-admin']), true)
+  assert.equal(fleetVenueGated(['bandit-fleet-admin', 'bandit-venue-admin']), false)
+  const withoutVenue = [...getAllowedMenuIds(as('bandit-fleet-admin'))]
+  assert.ok(withoutVenue.includes('fleet'))
+  assert.ok(!withoutVenue.includes('venue-hours'))
+  const withVenue = [...getAllowedMenuIds(as('bandit-fleet-admin'), { venueId: 'venue-demo-001' })]
+  assert.ok(withVenue.includes('venue-hours'))
 })

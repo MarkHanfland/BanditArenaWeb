@@ -32,15 +32,15 @@ test('a multi-tenant user switches scope and requests carry x-bandit-tenant', as
   await switcher.click();
   await page.getByTestId('scope-option-operator-second').click();
 
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect.poll(() => seen.includes('operator-second')).toBe(true);
 
   // Back to the home tenant: the header is dropped (the token's tenant applies).
   await switcher.click();
   await page.getByTestId('scope-option-operator-home').click();
   const before = seen.length;
-  await openMenuItem(page, 'operations', 'menu-reservations');
-  await openMenuItem(page, 'operations', 'menu-users');
+  await openMenuItem(page, 'venue', 'menu-reservations');
+  await openMenuItem(page, 'venue', 'menu-users');
   await expect.poll(() => seen.length > before).toBe(true);
   expect(seen[seen.length - 1]).toBeUndefined();
 });

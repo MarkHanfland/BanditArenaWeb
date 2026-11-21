@@ -81,13 +81,21 @@ import SupportPage from './pages/cloud/SupportPage'
 import OnboardingPage from './pages/cloud/OnboardingPage'
 
 import { useAuth } from './auth/useAuth'
-import { canOperateDevice, extractGroupsFromUser, filterMenuGroups, landingMenuId, ROLE_ACCOUNT_OWNER, deriveUserRole } from './auth/rolePermissions'
+import {
+  canOperateDevice,
+  extractGroupsFromUser,
+  filterMenuGroups,
+  fleetVenueGated,
+  landingMenuId,
+  ROLE_ACCOUNT_OWNER,
+  deriveUserRole,
+} from './auth/rolePermissions'
 import { DeviceOfflinePanel } from './components/shared/DeviceOfflineBanner'
 import DeviceStatusBand from './components/shared/DeviceStatusBand'
 import ScopeSwitcher from './components/shared/ScopeSwitcher'
 import ConsoleErrorBoundary from './components/shared/ConsoleErrorBoundary'
 import { PlayerSessionProvider, SESSION_PHASE, usePlayerSession } from './session/PlayerSessionContext'
-import { HeaderVenueSelect, useVenue, VenueProvider } from './session/VenueContext'
+import { HeaderVenueSelect, SidebarVenuePrompt, useVenue, VenueProvider, VenueScopeSync } from './session/VenueContext'
 import { isCloudDeployment } from './config/runtime'
 import { jwtExpiryMs, recoverExpiredSession } from './auth/expiredSession'
 import { useOfflineSession } from './auth/useOfflineSession'
@@ -107,7 +115,6 @@ import {
   MENU_LEAF_CATALOG,
   buildMenuGroups,
   findGroupIdForItem,
-  firstCloudLanding,
   initialExpandedGroupIds,
 } from './nav/consoleMenu'
 
@@ -243,11 +250,14 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
   const [safetyActionBusy, setSafetyActionBusy] = useState(false)
   const [safetyStopLatched, setSafetyStopLatched] = useState(false)
   const [safetyActionPending, setSafetyActionPending] = useState(null)
-  const [expandedGroups, setExpandedGroups] = useState(() => initialExpandedGroupIds(deviceOnline))
+  const [expandedGroups, setExpandedGroups] = useState(() => initialExpandedGroupIds())
+  const [menuVenueId, setMenuVenueId] = useState('')
+  const staffGroups = useMemo(() => extractGroupsFromUser(user), [user])
+  const fleetVenuePickRequired = fleetVenueGated(staffGroups)
 
   const visibleMenuGroups = useMemo(
-    () => (user ? filterMenuGroups(MENU_GROUPS, user) : MENU_GROUPS),
-    [user],
+    () => (user ? filterMenuGroups(MENU_GROUPS, user, { venueId: menuVenueId }) : MENU_GROUPS),
+    [user, menuVenueId],
   )
   const allItems = useMemo(
     () => visibleMenuGroups.flatMap((group) => group.items),
@@ -323,52 +333,23 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
       }
       if (cancelled) return
       landed.current = true
-      const id = landingMenuId(user, extras)
+      const id = landingMenuId(user, { ...extras, venueId: menuVenueId })
       if (id && id !== 'dashboard') selectMenuItem(id)
     }
     land()
     return () => { cancelled = true }
-  }, [user, selectMenuItem])
-
-  // Sync default expand when local reachability flips (FR-SW-UI-009).
-  useEffect(() => {
-    if (deviceOnline === false) {
-      setExpandedGroups((prev) => {
-        const next = new Set(prev)
-        next.delete(MENU_GROUP.LOCAL)
-        return next
-      })
-      return
-    }
-    if (deviceOnline === true) {
-      expandGroup(MENU_GROUP.LOCAL)
-    }
-  }, [deviceOnline, expandGroup])
+  }, [user, selectMenuItem, menuVenueId])
 
   useEffect(() => {
     if (allItems.some((item) => item.id === activeTab)) return
     const firstLive = allItems.find((item) => item.implemented !== false)
-    setActiveTab(firstLive?.id || allItems[0]?.id || 'dashboard')
+    setActiveTab(firstLive?.id || allItems[0]?.id || 'venue')
   }, [allItems, activeTab, setActiveTab])
 
-  // Keep the active item's pillar open (e.g. after Start Session → Dashboard).
   useEffect(() => {
     const groupId = findGroupIdForItem(visibleMenuGroups, activeTab)
-    if (groupId === MENU_GROUP.LOCAL && deviceOnline === false) return
     expandGroup(groupId)
-  }, [activeTab, visibleMenuGroups, expandGroup, deviceOnline])
-
-  // When the local unit is offline, leave Local Device routes and land on cloud.
-  useEffect(() => {
-    if (deviceOnline !== false || !isDeviceTab) {
-      return
-    }
-    const landing = firstCloudLanding(visibleMenuGroups)
-    if (landing) {
-      expandGroup(landing.groupId)
-      setActiveTab(landing.itemId)
-    }
-  }, [deviceOnline, isDeviceTab, visibleMenuGroups, expandGroup, setActiveTab])
+  }, [activeTab, visibleMenuGroups, expandGroup])
 
   // Device chrome (status band, Safety Stop) is for roles that hold a Local Device menu.
   const showDeviceChrome = user ? canOperateDevice(user) : true
@@ -522,9 +503,10 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
   return (
     <VenueProvider
       username={user?.username}
-      groups={extractGroupsFromUser(user)}
+      groups={staffGroups}
       deviceOnline={deviceOnline === true}
     >
+    <VenueScopeSync onVenueId={setMenuVenueId} />
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
       <AppBar position="static" elevation={0} sx={{ flexShrink: 0 }}>
         <Toolbar sx={{ gap: 1 }}>
@@ -580,7 +562,9 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
                 </Button>
               )}
               {isCloudDeployment() && <ScopeSwitcher onChange={handleScopeChange} />}
-              {isCloudDeployment() && <HeaderVenueSelect />}
+              {isCloudDeployment() && (
+                <HeaderVenueSelect forceVisible={fleetVenuePickRequired && staffGroups.length > 0} />
+              )}
               <Typography variant="body2" sx={{ opacity: 0.8, display: { xs: 'none', md: 'block' } }}>
                 {user.username}
               </Typography>
@@ -644,16 +628,21 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
             overflowX: 'hidden',
           }}
         >
+          {fleetVenuePickRequired && !menuVenueId ? <SidebarVenuePrompt /> : null}
+          {fleetVenuePickRequired && !menuVenueId ? (
+            <Box sx={{ px: 1, pb: 1 }}>
+              <HeaderVenueSelect forceVisible />
+            </Box>
+          ) : null}
           {visibleMenuGroups.map((group, groupIndex) => {
-            const localOffline = group.id === MENU_GROUP.LOCAL && deviceOnline === false
-            const items = localOffline ? [] : group.items
-            const expanded = !localOffline && expandedGroups.has(group.id)
-            const canToggle = !localOffline && items.length > 0
+            const items = group.items
+            const expanded = expandedGroups.has(group.id)
+            const canToggle = items.length > 0
             return (
               <Box key={group.id} data-testid={`menu-group-${group.id}`}>
                 <ListItemButton
                   onClick={() => canToggle && toggleGroup(group.id)}
-                  disabled={!canToggle && localOffline}
+                  disabled={!canToggle}
                   sx={{
                     mx: 1,
                     mt: groupIndex === 0 ? 1.5 : 0.5,
@@ -675,14 +664,6 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
                       },
                     }}
                   />
-                  {localOffline && (
-                    <Chip
-                      size="small"
-                      label="Offline"
-                      data-testid="menu-local-offline"
-                      sx={{ height: 20, fontSize: '0.65rem', mr: 0.5 }}
-                    />
-                  )}
                   {canToggle ? (expanded ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />) : null}
                 </ListItemButton>
                 <Collapse in={expanded} timeout="auto" unmountOnExit>
