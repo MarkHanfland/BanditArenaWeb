@@ -74,6 +74,10 @@ test('every page names itself with one level-1 heading and the menu is a labelle
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Bandit Arena Console');
   await expect(page).toHaveTitle('Venue · Bandit Arena Console');
+
+  await mockConsoleApis(page);
+  await signInAs(page, 'venueAdmin', { cloudConsole: true });
+  await expandAllMenuGroups(page);
   await page.getByTestId('menu-reservations').click();
   await expect(page).toHaveTitle('Reservations · Bandit Arena Console');
 });
