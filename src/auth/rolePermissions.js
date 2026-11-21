@@ -19,13 +19,11 @@ export const ROLE_NONE = 'none'
 const leafIdsInGroups = (...groupIds) =>
   MENU_LEAF_CATALOG.filter((leaf) => groupIds.includes(leaf.groupId)).map((leaf) => leaf.id)
 
-const DEVICE_MENU_IDS = leafIdsInGroups(MENU_GROUP.LOCAL)
+const DEVICE_MENU_IDS = []
 
 /**
- * Cloud menus per Cognito group, matched to the FR-SW-AUTH-010 staff role of the
- * routes each page calls. The server stays authoritative; a hidden menu only spares
- * the user a 403. Business pages follow Cloud Administrator ⊇ Venue Administrator;
- * fleet pages follow Fleet Administrator ⊇ Field Service Technician.
+ * Cloud menus per Cognito group. The staff website is only the cloud console.
+ * Machine live view, safety stop, services, and config are on the venue dashboard.
  */
 const VENUE_CLOUD = leafIdsInGroups(MENU_GROUP.OPERATIONS, MENU_GROUP.CONTENT).filter((id) => id !== 'onboarding')
 /** Usage shows Cloud Administrator only its notification panel (Domain 14). */
@@ -58,11 +56,11 @@ const INSTRUCTOR_CLOUD = ['cohorts']
 const SUPPORT_CLOUD = []
 
 export const ROLE_PERMISSIONS = {
-  [ROLE_OPERATOR]: ['dashboard', 'treadmill', 'events'],
-  [ROLE_TECHNICIAN]: [...DEVICE_MENU_IDS, ...TECHNICIAN_CLOUD],
-  [ROLE_VENUE_ADMIN]: [...DEVICE_MENU_IDS, ...VENUE_CLOUD],
-  [ROLE_FLEET_ADMIN]: [...DEVICE_MENU_IDS, ...FLEET_ADMIN_CLOUD],
-  [ROLE_CLOUD_ADMIN]: [...DEVICE_MENU_IDS, ...CLOUD_ADMIN_CLOUD],
+  [ROLE_OPERATOR]: ['venue'],
+  [ROLE_TECHNICIAN]: [...TECHNICIAN_CLOUD],
+  [ROLE_VENUE_ADMIN]: [...VENUE_CLOUD],
+  [ROLE_FLEET_ADMIN]: [...FLEET_ADMIN_CLOUD],
+  [ROLE_CLOUD_ADMIN]: [...CLOUD_ADMIN_CLOUD],
   [ROLE_DEVELOPER]: DEVELOPER_CLOUD,
   [ROLE_ACCOUNT_OWNER]: ACCOUNT_OWNER_CLOUD,
   [ROLE_BILLING_ADMIN]: BILLING_ADMIN_CLOUD,
@@ -128,13 +126,14 @@ export function deriveUserRole(user) {
 
 /**
  * FR-SW-UI-018 landing: the first page of the user's primary role. A role not listed lands on
- * its first permitted page. Account Owner lands on Onboarding until the checklist is complete,
- * then Reservations. Field Service Technician lands on Support.
+ * its first permitted page. Venue Administrator lands on the venue dashboard. Account Owner
+ * lands on Onboarding until the checklist is complete, then Reservations. Field Service
+ * Technician lands on Support.
  */
 const ROLE_LANDING = {
-  [ROLE_OPERATOR]: 'dashboard',
-  [ROLE_VENUE_ADMIN]: 'dashboard',
-  [ROLE_CLOUD_ADMIN]: 'dashboard',
+  [ROLE_OPERATOR]: 'venue',
+  [ROLE_VENUE_ADMIN]: 'venue',
+  [ROLE_CLOUD_ADMIN]: 'venue',
   [ROLE_FRONT_DESK]: 'reservations',
   [ROLE_ACCOUNT_OWNER]: 'onboarding',
   [ROLE_BILLING_ADMIN]: 'billing',

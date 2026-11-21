@@ -15,9 +15,11 @@ type RoleCase = {
 const roleCases: RoleCase[] = [
   {
     roleId: 'operator',
-    expected: ['menu-dashboard', 'menu-treadmill', 'menu-events'],
+    expected: ['menu-venue', 'menu-group-operations'],
     expectedDisabled: [],
     notExpected: [
+      'menu-dashboard',
+      'menu-treadmill',
       'menu-config',
       'menu-services',
       'menu-users',
@@ -26,16 +28,18 @@ const roleCases: RoleCase[] = [
       'menu-media',
       'menu-staff',
       'menu-sessions',
-      'menu-group-operations',
       'menu-group-device-fleet',
       'menu-group-administration',
     ],
   },
   {
     roleId: 'technician',
-    expected: ['menu-dashboard', 'menu-services', 'menu-config', 'menu-group-device-fleet', 'menu-support'],
+    expected: ['menu-group-device-fleet', 'menu-support'],
     expectedDisabled: ['menu-diagnostics'],
     notExpected: [
+      'menu-dashboard',
+      'menu-services',
+      'menu-config',
       'menu-fleet',
       'menu-firmware',
       'menu-media',
@@ -54,11 +58,7 @@ const roleCases: RoleCase[] = [
   {
     roleId: 'venueAdmin',
     expected: [
-      'menu-dashboard',
-      'menu-treadmill',
-      'menu-services',
-      'menu-events',
-      'menu-config',
+      'menu-venue',
       'menu-media',
       'menu-users',
       'menu-reservations',
@@ -76,6 +76,7 @@ const roleCases: RoleCase[] = [
       'menu-accounts',
       'menu-service-logs',
       'menu-onboarding',
+      'menu-dashboard',
       'menu-group-device-fleet',
       'menu-group-business',
       'menu-group-analytics',
@@ -85,7 +86,6 @@ const roleCases: RoleCase[] = [
   {
     roleId: 'fleetAdmin',
     expected: [
-      'menu-dashboard',
       'menu-fleet',
       'menu-usage',
       'menu-billing',
@@ -99,12 +99,12 @@ const roleCases: RoleCase[] = [
     expectedDisabled: ['menu-firmware', 'menu-diagnostics', 'menu-roles'],
     // Fleet Administrator owns Venue hours (rolePermissions FLEET_ADMIN_CLOUD), so the
     // Operations group is present with that single page; every other operations page is not.
-    notExpected: ['menu-users', 'menu-sessions', 'menu-media', 'menu-staff', 'menu-accounts', 'menu-reservations', 'menu-audit', 'menu-onboarding'],
+    notExpected: ['menu-users', 'menu-sessions', 'menu-media', 'menu-staff', 'menu-accounts', 'menu-reservations', 'menu-audit', 'menu-onboarding', 'menu-venue'],
   },
   {
     roleId: 'cloudAdmin',
     expected: [
-      'menu-dashboard',
+      'menu-venue',
       'menu-users',
       'menu-sessions',
       'menu-incidents',
@@ -125,7 +125,7 @@ const roleCases: RoleCase[] = [
   {
     roleId: 'accountOwner',
     expected: [
-      'menu-onboarding', 'menu-users', 'menu-reservations', 'menu-staff', 'menu-sessions', 'menu-incidents', 'menu-media',
+      'menu-venue', 'menu-onboarding', 'menu-users', 'menu-reservations', 'menu-staff', 'menu-sessions', 'menu-incidents', 'menu-media',
       'menu-billing', 'menu-usage', 'menu-group-operations', 'menu-group-business',
     ],
     expectedDisabled: ['menu-audit', 'menu-cohorts', 'menu-notifications'],
@@ -141,7 +141,7 @@ const roleCases: RoleCase[] = [
     roleId: 'frontDesk',
     expected: ['menu-reservations', 'menu-users', 'menu-incidents', 'menu-group-operations'],
     expectedDisabled: [],
-    notExpected: ['menu-dashboard', 'menu-staff', 'menu-sessions', 'menu-billing', 'menu-media', 'menu-fleet', 'menu-onboarding', 'menu-group-business', 'menu-group-device-fleet'],
+    notExpected: ['menu-dashboard', 'menu-venue', 'menu-staff', 'menu-sessions', 'menu-billing', 'menu-media', 'menu-fleet', 'menu-onboarding', 'menu-group-business', 'menu-group-device-fleet'],
   },
   {
     roleId: 'orgAdmin',

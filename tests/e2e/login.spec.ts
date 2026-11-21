@@ -19,7 +19,7 @@ test('login form validates required fields and allows sign in', async ({ page })
   await page.getByTestId('login-submit').click();
 
   await expect(page.getByText('BANDIT ARENA', { exact: true })).toBeVisible();
-  await expect(page.getByTestId('menu-dashboard')).toBeVisible();
+  await expect(page.getByTestId('menu-venue')).toBeVisible();
   await expect(page.getByTestId('sign-out')).toBeVisible();
 
   await page.getByTestId('sign-out').click();

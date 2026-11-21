@@ -19,16 +19,13 @@ export const MENU_GROUP = {
  * Keep in sync with BanditRequirements FR-SW-UI-009.
  */
 export const MENU_LEAF_CATALOG = [
-  // Local Device (Alpha)
-  { id: 'dashboard', groupId: MENU_GROUP.LOCAL, label: 'Dashboard', implemented: true },
-  { id: 'treadmill', groupId: MENU_GROUP.LOCAL, label: 'Treadmill', implemented: true },
-  { id: 'services', groupId: MENU_GROUP.LOCAL, label: 'Services', implemented: true },
-  { id: 'events', groupId: MENU_GROUP.LOCAL, label: 'Events', implemented: true },
-  { id: 'config', groupId: MENU_GROUP.LOCAL, label: 'Config', implemented: true },
-  // Operations
+  // Operations. The staff website is the cloud console. The machine does not serve pages.
+  { id: 'venue', groupId: MENU_GROUP.OPERATIONS, label: 'Venue', implemented: true },
   { id: 'onboarding', groupId: MENU_GROUP.OPERATIONS, label: 'Onboarding', implemented: true },
+  { id: 'venue-machines', groupId: MENU_GROUP.OPERATIONS, label: 'Machines', implemented: true },
   { id: 'reservations', groupId: MENU_GROUP.OPERATIONS, label: 'Reservations', implemented: true },
   { id: 'venue-hours', groupId: MENU_GROUP.OPERATIONS, label: 'Venue hours', implemented: true },
+  { id: 'venue-configuration', groupId: MENU_GROUP.OPERATIONS, label: 'Venue Configuration', implemented: true },
   { id: 'users', groupId: MENU_GROUP.OPERATIONS, label: 'Enrollment / Check-In', implemented: true },
   { id: 'staff', groupId: MENU_GROUP.OPERATIONS, label: 'Staff Management', implemented: true },
   { id: 'sessions', groupId: MENU_GROUP.OPERATIONS, label: 'Session History', implemented: true },
@@ -147,11 +144,8 @@ export function buildMenuGroups(itemsById) {
  * @param {boolean | null} deviceOnline
  * @returns {Set<string>}
  */
-export function initialExpandedGroupIds(deviceOnline) {
-  if (deviceOnline === false) {
-    return new Set()
-  }
-  return new Set([MENU_GROUP.LOCAL])
+export function initialExpandedGroupIds() {
+  return new Set([MENU_GROUP.OPERATIONS])
 }
 
 /**

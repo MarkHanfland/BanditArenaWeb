@@ -33,10 +33,8 @@ test('pillars include Alpha and roadmap leaves', () => {
   assert.deepEqual(admin.itemIds, ['roles', 'integrations', 'branding', 'service-logs', 'audit'])
 })
 
-test('initialExpandedGroupIds opens only Local when online', () => {
-  assert.deepEqual([...initialExpandedGroupIds(true)], [MENU_GROUP.LOCAL])
-  assert.deepEqual([...initialExpandedGroupIds(null)], [MENU_GROUP.LOCAL])
-  assert.deepEqual([...initialExpandedGroupIds(false)], [])
+test('initialExpandedGroupIds opens Operations', () => {
+  assert.deepEqual([...initialExpandedGroupIds()], [MENU_GROUP.OPERATIONS])
 })
 
 test('buildMenuGroups includes Administration when roadmap leaves are provided', () => {

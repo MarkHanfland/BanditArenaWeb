@@ -26,6 +26,7 @@ import {
   getOperatorMe,
   getUser,
   listUserSessions,
+  listReservations,
   listUsers,
   listVenues,
   updateEnrollmentState,
@@ -63,6 +64,7 @@ export default function UsersPage() {
   const [operator, setOperator] = useState(null)
   const [venues, setVenues] = useState([])
   const [users, setUsers] = useState([])
+  const [pendingStartIds, setPendingStartIds] = useState(() => new Set())
   const [selectedUser, setSelectedUser] = useState(null)
   const [sessions, setSessions] = useState([])
   const [addOpen, setAddOpen] = useState(false)
@@ -78,10 +80,11 @@ export default function UsersPage() {
   const loadUsers = useCallback(async () => {
     setLoading(true)
     setError('')
-    const [operatorRes, usersRes, venuesRes] = await Promise.all([
+    const [operatorRes, usersRes, venuesRes, reservationsRes] = await Promise.all([
       getOperatorMe(),
       listUsers(),
       listVenues(),
+      listReservations(),
     ])
     if (operatorRes.error || usersRes.error) {
       setError(operatorRes.error || usersRes.error)
@@ -89,6 +92,12 @@ export default function UsersPage() {
       setOperator(operatorRes.data?.operator)
       setUsers(usersRes.data?.users || [])
       setVenues(venuesRes.data?.venues || [])
+      const waiting = new Set(
+        (reservationsRes.data?.reservations || [])
+          .filter((slot) => slot.status === 'booked' && slot.userId)
+          .map((slot) => slot.userId),
+      )
+      setPendingStartIds(waiting)
     }
     setLoading(false)
   }, [])
@@ -158,6 +167,10 @@ export default function UsersPage() {
       return
     }
     const user = users.find((entry) => entry.userId === userId)
+    if (!pendingStartIds.has(userId)) {
+      setActionMessage('Start Session is available when this player has a booking waiting to start.')
+      return
+    }
     if (user && user.enrollmentState !== 'active') {
       setActionMessage('Session blocked: enrollment not active')
       return
@@ -239,7 +252,7 @@ export default function UsersPage() {
                     />
                   </TableCell>
                   <TableCell align="right">
-                    <Button size="small" onClick={() => openUserDetail(user.userId)}>Details</Button>
+                    <Button size="small" onClick={() => openUserDetail(user.userId)} data-testid={`user-details-${user.userId}`}>User Details</Button>
                     <Button
                       size="small"
                       onClick={() => requestSessionHistoryForUser(user.userId)}
@@ -261,7 +274,15 @@ export default function UsersPage() {
                     ))}
                     <Button
                       size="small"
-                      disabled={startBlockedByActiveSession || user.enrollmentState !== 'active'}
+                      variant="contained"
+                      disabled={
+                        startBlockedByActiveSession
+                        || user.enrollmentState !== 'active'
+                        || !pendingStartIds.has(user.userId)
+                      }
+                      title={pendingStartIds.has(user.userId)
+                        ? 'Start the booked session'
+                        : 'Start Session is available when this player has a booking waiting to start.'}
                       onClick={() => handleStartSession(user.userId)}
                       data-testid={`start-session-${user.userId}`}
                     >

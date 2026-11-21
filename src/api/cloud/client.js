@@ -779,6 +779,10 @@ export async function updateEnrollmentState(userId, payload) {
 
 
 
+export async function getVenue(venueId) {
+  return request(() => cloudApi.get(`/venues/${encodeURIComponent(venueId)}`))
+}
+
 export async function listVenues() {
 
   return request(() => cloudApi.get('/venues'))
@@ -799,6 +803,19 @@ export async function patchVenue(venueId, payload) {
 
   return request(() => cloudApi.patch(`/venues/${venueId}`, payload))
 
+}
+
+export async function sendMachineCommand(venueId, instanceId, payload) {
+  return request(() => cloudApi.post(
+    `/venues/${encodeURIComponent(venueId)}/devices/${encodeURIComponent(instanceId)}/commands`,
+    payload,
+  ))
+}
+
+export async function getMachineLive(venueId, instanceId) {
+  return request(() => cloudApi.get(
+    `/venues/${encodeURIComponent(venueId)}/devices/${encodeURIComponent(instanceId)}/live`,
+  ))
 }
 
 

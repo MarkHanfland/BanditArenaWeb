@@ -1,91 +1,70 @@
 import React from 'react'
-import { Alert, Box, Chip, Paper, Stack, Typography } from '@mui/material'
+import { Alert, Box, Paper, Typography } from '@mui/material'
 import { useVenue } from '../../session/VenueContext'
 
 /**
+ * One form section. The venue is a short blue line, then the page title in white.
  * @param {'default' | 'immersive'} [tone]
  * immersive — transparent shell for stylized fleet/analytics surfaces
  */
-function VenueBanner() {
-  const venueCtx = useVenue()
+function venueLine(venueCtx) {
   if (!venueCtx) return null
   if (venueCtx.empty) {
     return (
-      <Alert severity="warning" data-testid="venue-banner" sx={{ mb: 2 }}>
+      <Alert severity="warning" data-testid="venue-banner" sx={{ mb: 1 }}>
         Ask the Account Owner to assign this login to a venue.
       </Alert>
     )
   }
   if (!venueCtx.venue) return null
+  const name = venueCtx.venue.name || venueCtx.venue.venueId
   return (
-    <Box
+    <Typography
       data-testid="venue-banner"
-      sx={{
-        mb: 2,
-        px: 2.5,
-        py: 1.25,
-        borderRadius: 1,
-        bgcolor: 'background.paper',
-        border: '1px solid',
-        borderColor: 'divider',
-        borderLeft: '4px solid',
-        borderLeftColor: 'primary.main',
-      }}
+      variant="body2"
+      sx={{ color: 'primary.main', fontWeight: 600, mb: 0.25, lineHeight: 1.3 }}
     >
-      <Typography variant="overline" color="primary.light" sx={{ letterSpacing: 1.4 }}>
-        Venue
-      </Typography>
-      <Typography variant="h5" sx={{ fontWeight: 600, lineHeight: 1.2 }}>
-        {venueCtx.venue.name || venueCtx.venue.venueId}
-      </Typography>
-    </Box>
+      {`Venue : ${name}`}
+    </Typography>
   )
 }
 
-export default function PageScaffold({ title, category, description, children, tone = 'default' }) {
+export default function PageScaffold({ title, description, children, tone = 'default' }) {
   const immersive = tone === 'immersive'
+  const venueCtx = useVenue()
   return (
-    <Box sx={{ p: 3, height: '100%', overflowY: 'auto' }} tabIndex={0}>
-      <VenueBanner />
+    <Box sx={{ pt: 0.5, pl: 0.5, pr: 1.5, pb: 1.5, height: '100%', overflowY: 'auto' }} tabIndex={0}>
       <Paper
         elevation={immersive ? 0 : 1}
         sx={{
-          p: 3,
+          pt: 1.5,
+          px: 2,
+          pb: 2,
           bgcolor: immersive ? 'transparent' : undefined,
           backgroundImage: immersive ? 'none' : undefined,
           boxShadow: immersive ? 'none' : undefined,
           color: immersive ? '#e8eee9' : undefined,
         }}
       >
-        <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
-          <Typography
-            variant="h5"
-            sx={{ fontWeight: 600, color: immersive ? '#fff' : undefined }}
-          >
-            {title}
-          </Typography>
-          {category && (
-            <Chip
-              size="small"
-              color={immersive ? 'default' : 'info'}
-              label={category}
-              sx={
-                immersive
-                  ? { bgcolor: 'rgba(255,255,255,0.12)', color: '#fff' }
-                  : undefined
-              }
-            />
-          )}
-        </Stack>
+        {venueLine(venueCtx)}
         <Typography
-          variant="body1"
-          sx={{
-            mb: children ? 2 : 0,
-            color: immersive ? 'rgba(255,255,255,0.72)' : 'text.secondary',
-          }}
+          component="h2"
+          variant="h4"
+          sx={{ fontWeight: 600, color: '#fff', lineHeight: 1.15, mb: description ? 0.5 : (children ? 1.5 : 0) }}
         >
-          {description}
+          {title}
         </Typography>
+        {description ? (
+          <Typography
+            variant="body1"
+            sx={{
+              mb: children ? 2 : 0,
+              color: immersive ? 'rgba(255,255,255,0.72)' : 'text.secondary',
+            }}
+          >
+            {description}
+          </Typography>
+        ) : null}
         {children}
       </Paper>
     </Box>

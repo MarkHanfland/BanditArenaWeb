@@ -38,7 +38,7 @@ test('enrollment activate then start session for a pending user', async ({ page 
 
   await page.getByTestId('start-session-user-demo-002').click();
   // Start Session navigates to Dashboard (FR-SW-UI-001).
-  await expect(page.getByTestId('menu-dashboard')).toHaveClass(/Mui-selected/);
+  await expect(page.getByTestId('menu-venue')).toHaveClass(/Mui-selected/);
   await expect(page.getByTestId('header-session-end')).toBeVisible();
   await expect(page.getByTestId('header-player-select')).toHaveValue(/Jordan Pending/);
 });
@@ -63,7 +63,7 @@ test('session start on the device console starts the local session for an active
   await openMenuItem(page, 'operations', 'menu-users');
   await expect(page.getByText('Alex Runner')).toBeVisible();
   await page.getByTestId('start-session-user-demo-001').click();
-  await expect(page.getByTestId('menu-dashboard')).toHaveClass(/Mui-selected/);
+  await expect(page.getByTestId('menu-venue')).toHaveClass(/Mui-selected/);
   await expect(page.getByTestId('header-session-end')).toBeVisible();
   await expect(page.getByTestId('header-player-select')).toHaveValue(/Alex Runner/);
 });

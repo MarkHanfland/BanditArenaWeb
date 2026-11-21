@@ -1,7 +1,7 @@
 /** Shared cover/banner framing for media catalog and pickers (landscape). */
 export const MEDIA_BANNER_SX = {
   width: '100%',
-  aspectRatio: '16 / 9',
+  aspectRatio: '3 / 2',
   objectFit: 'cover',
   objectPosition: 'center',
   display: 'block',

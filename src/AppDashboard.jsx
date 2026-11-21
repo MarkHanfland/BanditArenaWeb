@@ -35,6 +35,7 @@ import HubIcon from '@mui/icons-material/Hub'
 import MovieIcon from '@mui/icons-material/Movie'
 import EventIcon from '@mui/icons-material/Event'
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
+import SettingsIcon from '@mui/icons-material/Settings'
 import ExpandLess from '@mui/icons-material/ExpandLess'
 import ExpandMore from '@mui/icons-material/ExpandMore'
 import TimelineIcon from '@mui/icons-material/Timeline'
@@ -48,6 +49,7 @@ import VideoLibraryIcon from '@mui/icons-material/VideoLibrary'
 import CardMembershipIcon from '@mui/icons-material/CardMembership'
 import LocalOfferIcon from '@mui/icons-material/LocalOffer'
 import DevicesIcon from '@mui/icons-material/Devices'
+import ApartmentIcon from '@mui/icons-material/Apartment'
 import TrendingUpIcon from '@mui/icons-material/TrendingUp'
 import AttachMoneyIcon from '@mui/icons-material/AttachMoney'
 import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettings'
@@ -60,11 +62,6 @@ import SchoolIcon from '@mui/icons-material/School'
 import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined'
 
-import DashboardTab from './pages/device/DashboardTab'
-import TreadmillTab from './pages/device/TreadmillTab'
-import ServicesTab from './pages/device/ServicesTab'
-import EventsTab from './pages/device/EventsTab'
-import ConfigurationTab from './pages/device/ConfigurationTab'
 import MediaPage from './pages/cloud/MediaPage'
 import UsersPage from './pages/cloud/UsersPage'
 import BillingPage from './pages/cloud/BillingPage'
@@ -74,6 +71,9 @@ import UsagePage from './pages/cloud/UsagePage'
 import FleetPage from './pages/cloud/FleetPage'
 import ReservationsPage from './pages/cloud/ReservationsPage'
 import VenueHoursPage from './pages/cloud/VenueHoursPage'
+import VenueConfigurationPage from './pages/cloud/VenueConfigurationPage'
+import VenueMachinesPage from './pages/cloud/VenueMachinesPage'
+import VenueDashboardPage from './pages/cloud/VenueDashboardPage'
 import SessionHistoryPage from './pages/cloud/SessionHistoryPage'
 import ServiceLogsPage from './pages/cloud/ServiceLogsPage'
 import IncidentsPage from './pages/cloud/IncidentsPage'
@@ -83,7 +83,6 @@ import OnboardingPage from './pages/cloud/OnboardingPage'
 import { useAuth } from './auth/useAuth'
 import { canOperateDevice, extractGroupsFromUser, filterMenuGroups, landingMenuId, ROLE_ACCOUNT_OWNER, deriveUserRole } from './auth/rolePermissions'
 import { DeviceOfflinePanel } from './components/shared/DeviceOfflineBanner'
-import { useDeviceOnline } from './hooks/useDeviceOnline'
 import DeviceStatusBand from './components/shared/DeviceStatusBand'
 import ScopeSwitcher from './components/shared/ScopeSwitcher'
 import ConsoleErrorBoundary from './components/shared/ConsoleErrorBoundary'
@@ -112,18 +111,14 @@ import {
   initialExpandedGroupIds,
 } from './nav/consoleMenu'
 
-const DEVICE_ITEM_IDS = new Set(['dashboard', 'treadmill', 'services', 'events', 'config'])
-
 const IMPLEMENTED_PANELS = {
-  dashboard: (props) => <DashboardTab {...props} />,
-  treadmill: (props) => <TreadmillTab {...props} />,
-  services: (props) => <ServicesTab {...props} />,
-  events: (props) => <EventsTab {...props} />,
-  config: (props) => <ConfigurationTab {...props} />,
   media: () => <MediaPage />,
   users: () => <UsersPage />,
   reservations: () => <ReservationsPage />,
   'venue-hours': () => <VenueHoursPage />,
+  'venue-configuration': () => <VenueConfigurationPage />,
+  'venue-machines': () => <VenueMachinesPage />,
+  venue: () => <VenueDashboardPage />,
   staff: () => <StaffPage />,
   accounts: () => <AccountsPage />,
   billing: () => <BillingPage />,
@@ -145,6 +140,9 @@ const MENU_ICONS = {
   onboarding: <PlaylistAddCheckIcon />,
   reservations: <EventIcon />,
   'venue-hours': <CalendarMonthIcon />,
+  'venue-configuration': <SettingsIcon />,
+  'venue-machines': <DevicesIcon />,
+  venue: <ApartmentIcon />,
   users: <GroupIcon />,
   staff: <ManageAccountsIcon />,
   sessions: <TimelineIcon />,
@@ -197,9 +195,10 @@ function TabPanel({ children, isActive, noPadding = false, scrollable = false })
       {isActive && (
         <Box
           sx={{
-            py: noPadding ? 0 : 3,
-            px: noPadding ? 0 : { xs: 2, md: 3 },
-            pb: noPadding ? 0 : 4,
+            pt: noPadding ? 0 : 1,
+            pb: noPadding ? 0 : 2,
+            pl: noPadding ? 0 : 1,
+            pr: noPadding ? 0 : 2,
             height: '100%',
             overflowY: scrollable ? 'auto' : 'visible',
             overflowX: 'hidden',
@@ -215,17 +214,16 @@ function TabPanel({ children, isActive, noPadding = false, scrollable = false })
 }
 
 export default function Dashboard() {
-  const deviceOnline = useDeviceOnline()
-  const [activeTab, setActiveTab] = useState('dashboard')
+  const [activeTab, setActiveTab] = useState('venue')
 
   const handleSessionStarted = useCallback(() => {
-    setActiveTab('dashboard')
+    setActiveTab('venue')
   }, [])
 
   return (
-    <PlayerSessionProvider deviceOnline={deviceOnline === true} onSessionStarted={handleSessionStarted}>
+    <PlayerSessionProvider deviceOnline={false} onSessionStarted={handleSessionStarted}>
       <DashboardView
-        deviceOnline={deviceOnline}
+        deviceOnline={null}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
       />
@@ -260,7 +258,7 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
   useEffect(() => {
     document.title = activeItem?.label ? `${activeItem.label} · Bandit Arena Console` : 'Bandit Arena Console'
   }, [activeItem?.label])
-  const isDeviceTab = DEVICE_ITEM_IDS.has(activeTab)
+  const isDeviceTab = false
 
   const expandGroup = useCallback((groupId) => {
     if (!groupId) return
@@ -299,11 +297,16 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
     const onOpenReservations = () => {
       selectMenuItem('reservations')
     }
+    const onOpenMenu = (event) => {
+      if (typeof event.detail === 'string') selectMenuItem(event.detail)
+    }
     window.addEventListener('bandit:open-session-history', onOpenHistory)
     window.addEventListener('bandit:open-reservations', onOpenReservations)
+    window.addEventListener('bandit:open-menu', onOpenMenu)
     return () => {
       window.removeEventListener('bandit:open-session-history', onOpenHistory)
       window.removeEventListener('bandit:open-reservations', onOpenReservations)
+      window.removeEventListener('bandit:open-menu', onOpenMenu)
     }
   }, [selectMenuItem])
 

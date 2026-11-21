@@ -6,8 +6,8 @@ import { expandAllMenuGroups, expandMenuGroup } from '../helpers/menuNav';
 // Role-journey acceptance (PM review, FR-SW-UI-014 / FR-SW-UI-017 / FR-SW-UI-018).
 // Each role lands on the screen its job needs, and sees only the chrome it can use.
 
-test.describe('device chrome is limited to roles that hold a Local Device menu', () => {
-  for (const roleId of ['frontDesk', 'accountOwner', 'billingAdmin'] as const) {
+test.describe('the console is cloud-only, so no role sees the local device chrome', () => {
+  for (const roleId of ['frontDesk', 'accountOwner', 'billingAdmin', 'operator', 'venueAdmin'] as const) {
     test(`${roleId} sees no device status band and no Safety Stop`, async ({ page }) => {
       await mockConsoleApis(page);
       await signInAs(page, roleId);
@@ -18,46 +18,15 @@ test.describe('device chrome is limited to roles that hold a Local Device menu',
       await expect(page.getByTestId('safety-control')).toHaveCount(0);
     });
   }
-
-  for (const roleId of ['operator', 'venueAdmin'] as const) {
-    test(`${roleId} keeps the device status band and Safety Stop`, async ({ page }) => {
-      await mockConsoleApis(page);
-      await signInAs(page, roleId);
-      await expect(page.getByTestId('device-status-bar')).toBeVisible();
-      await expect(page.getByTestId('safety-control')).toBeVisible();
-    });
-  }
 });
 
-test.describe('safety stop is unmistakable', () => {
-  test('a stopped belt shows a full-width banner and a red treadmill state', async ({ page }) => {
-    await mockConsoleApis(page, undefined, { treadmillState: 3 });
-    await signInAs(page, 'operator');
-    const banner = page.getByTestId('safety-stop-banner');
-    await expect(banner).toBeVisible();
-    await expect(banner).toContainText('SAFETY STOP');
-    await expect(page.getByTestId('dashboard-treadmill-state')).toHaveCSS('color', 'rgb(255, 82, 82)');
-  });
-
-  test('no banner while the belt is operating', async ({ page }) => {
-    await mockConsoleApis(page, undefined, { treadmillState: 2 });
-    await signInAs(page, 'operator');
-    await expect(page.getByTestId('device-status-bar')).toBeVisible();
-    await expect(page.getByTestId('safety-stop-banner')).toHaveCount(0);
-  });
-
-  test('Safety Stop stays on one line and visible at tablet width', async ({ page }) => {
-    await page.setViewportSize({ width: 820, height: 1180 });
-    await mockConsoleApis(page, undefined, { treadmillState: 2 });
+test.describe('remote safety stop lives on the venue dashboard', () => {
+  test('the local safety banner is not the venue control', async ({ page }) => {
+    await mockConsoleApis(page);
     await signInAs(page, 'venueAdmin');
-    const stop = page.getByTestId('safety-control');
-    await expect(stop).toBeVisible();
-    const box = await stop.boundingBox();
-    expect(box, 'Safety Stop has a layout box').not.toBeNull();
-    // One line of text: a wrapped label would roughly double the height.
-    expect(box!.height).toBeLessThan(40);
-    const viewport = page.viewportSize()!;
-    expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
+    await expect(page.getByRole('heading', { name: 'Venue dashboard' })).toBeVisible();
+    await expect(page.getByTestId('safety-stop-banner')).toHaveCount(0);
+    await expect(page.getByTestId('safety-control')).toHaveCount(0);
   });
 });
 
@@ -105,8 +74,8 @@ const JOURNEYS = [
   { role: 'accountOwner', lands: 'menu-onboarding', heading: 'Onboarding', sees: ['menu-onboarding', 'menu-reservations', 'menu-venue-hours', 'menu-staff', 'menu-billing'], hidden: ['menu-fleet', 'menu-dashboard', 'menu-treadmill'] },
   { role: 'billingAdmin', lands: 'menu-billing', heading: 'Payments & Billing', sees: ['menu-billing'], hidden: ['menu-reservations', 'menu-fleet', 'menu-dashboard', 'menu-staff'] },
   { role: 'fleetAdmin', lands: 'menu-fleet', heading: 'Fleet', sees: ['menu-fleet', 'menu-dashboard'], hidden: ['menu-reservations', 'menu-staff'] },
-  { role: 'venueAdmin', lands: 'menu-dashboard', heading: null, sees: ['menu-dashboard', 'menu-reservations', 'menu-venue-hours'], hidden: ['menu-billing', 'menu-fleet'] },
-  { role: 'operator', lands: 'menu-dashboard', heading: null, sees: ['menu-dashboard', 'menu-treadmill'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet'] },
+  { role: 'venueAdmin', lands: 'menu-venue', heading: 'Venue dashboard', sees: ['menu-venue', 'menu-reservations', 'menu-venue-hours'], hidden: ['menu-billing', 'menu-fleet', 'menu-dashboard'] },
+  { role: 'operator', lands: 'menu-venue', heading: 'Venue dashboard', sees: ['menu-venue'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
   { role: 'technician', lands: 'menu-support', heading: 'Support', sees: ['menu-support', 'menu-dashboard', 'menu-diagnostics'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet'] },
 ] as const;
 
@@ -144,6 +113,18 @@ test.describe('FR-SW-UI-018 Field Service Technician Support tickets', () => {
     await expect(page.getByTestId('support-action')).toContainText('opened');
     await expect(page.getByTestId('support-table')).toContainText('Encoder noise');
   });
+});
+
+test('FR-SW-UI-018: the venue dashboard names every machine and who is playing', async ({ page }) => {
+  await mockConsoleApis(page);
+  await signInAs(page, 'venueAdmin');
+  await expect(page.getByRole('heading', { name: 'Venue dashboard' })).toBeVisible();
+  await expect(page.getByTestId('venue-machine-i1')).toContainText('Lab Bay 1');
+  await expect(page.getByTestId('venue-machine-i1')).toContainText('Alex Runner is playing');
+  await expect(page.getByTestId('venue-machine-i-provisioned')).toContainText('Staging Bay');
+  await expect(page.getByTestId('venue-stat-playing')).toContainText('1');
+  await page.getByTestId('venue-open-machines').click();
+  await expect(page.getByRole('heading', { name: 'Machines' })).toBeVisible();
 });
 
 test.describe('FR-SW-UI-018 each role lands on its own page', () => {

@@ -381,6 +381,35 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
       return json({ venue, message: 'Venue created' }, 201);
     }
     const venueItem = path.match(/^\/venues\/([^/]+)$/);
+    if (venueItem && method === 'GET') {
+      const venues = fixture.venues || [{ ...demoVenue }];
+      const venue = venues.find((entry) => entry.venueId === decodeURIComponent(venueItem[1]));
+      if (!venue) return json({ error: 'Venue not found' }, 404);
+      const machines = (fixture.instances || [])
+        .filter((device) => device.venueId === venue.venueId && device.status !== 'decommissioned')
+        .map((device) => ({
+          instanceId: device.instanceId,
+          displayName: device.displayName || device.instanceId,
+          venueId: device.venueId,
+          status: device.status || 'active',
+          localApiUrl: device.localApiUrl || '',
+          healthState: device.healthState || 'unknown',
+          lastSeen: device.lastSeen || null,
+        }));
+      return json({ message: 'Venue details', venue: { ...venue, machines } });
+    }
+    const machineCommand = path.match(/^\/venues\/([^/]+)\/devices\/([^/]+)\/commands$/);
+    if (machineCommand && method === 'POST') {
+      return json({
+        message: 'Command queued',
+        command: {
+          commandId: 'cmd-mock-1',
+          instanceId: decodeURIComponent(machineCommand[2]),
+          type: 'safety-stop',
+          status: 'queued',
+        },
+      }, 202);
+    }
     if (venueItem && method === 'PATCH') {
       const body = route.request().postDataJSON() || {};
       const venues = fixture.venues || [{ ...demoVenue }];

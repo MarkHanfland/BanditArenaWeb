@@ -27,9 +27,10 @@ test('Account Owner sees venue pages, billing, incidents and audit, but no fleet
   }
 })
 
-test('Venue Administrator sees device and venue pages, no billing or fleet', () => {
+test('Venue Administrator sees venue pages, no billing or fleet', () => {
   const m = menus('bandit-venue-admin')
-  assert.ok(m.has('dashboard') && m.has('reservations') && m.has('staff') && m.has('venue-hours'))
+  assert.ok(m.has('venue') && m.has('reservations') && m.has('staff') && m.has('venue-hours') && m.has('venue-configuration') && m.has('venue-machines'))
+  assert.ok(!m.has('dashboard'))
   assert.ok(!m.has('billing') && !m.has('fleet') && !m.has('accounts') && !m.has('onboarding'))
 })
 
@@ -47,8 +48,8 @@ test('Organization Admin, Instructor and Support Agent see only their own chrome
   assert.deepEqual([...menus('bandit-support')], [])
 })
 
-test('Operator sees only the local device pages', () => {
-  assert.deepEqual([...menus('bandit-operator')].sort(), ['dashboard', 'events', 'treadmill'])
+test('Operator sees the venue dashboard', () => {
+  assert.deepEqual([...menus('bandit-operator')].sort(), ['venue'])
 })
 
 test('a staff member with several roles sees the union', () => {
@@ -58,14 +59,10 @@ test('a staff member with several roles sees the union', () => {
 })
 
 // PM review (UI-014): device chrome (status band, Safety Stop) only for roles with a Local Device menu.
-test('device chrome is limited to roles that have a Local Device menu', () => {
-  for (const group of ['bandit-operator', 'bandit-venue-admin', 'bandit-technician', 'bandit-fleet-admin', 'bandit-cloud-admin']) {
-    assert.ok(canOperateDevice(as(group)), `${group} sees device chrome`)
+test('device chrome is hidden because the console is cloud-only', () => {
+  for (const group of ['bandit-operator', 'bandit-venue-admin', 'bandit-technician', 'bandit-fleet-admin', 'bandit-cloud-admin', 'bandit-front-desk', 'bandit-account-owner']) {
+    assert.equal(canOperateDevice(as(group)), false, `${group} uses the remote machine page`)
   }
-  for (const group of ['bandit-front-desk', 'bandit-account-owner', 'bandit-billing-admin', 'bandit-developer', 'bandit-org-admin', 'bandit-instructor', 'bandit-support']) {
-    assert.ok(!canOperateDevice(as(group)), `${group} does not see device chrome`)
-  }
-  assert.ok(canOperateDevice(as('bandit-front-desk', 'bandit-operator')), 'a union of roles keeps device chrome')
 })
 
 test('capabilities follow the ownership chains', () => {
@@ -81,9 +78,9 @@ test('capabilities follow the ownership chains', () => {
 // FR-SW-UI-018: each role lands on the first page of its job.
 test('each role lands on the page its job needs', () => {
   const landing = {
-    'bandit-operator': 'dashboard',
-    'bandit-venue-admin': 'dashboard',
-    'bandit-cloud-admin': 'dashboard',
+    'bandit-operator': 'venue',
+    'bandit-venue-admin': 'venue',
+    'bandit-cloud-admin': 'venue',
     'bandit-front-desk': 'reservations',
     'bandit-account-owner': 'onboarding',
     'bandit-billing-admin': 'billing',

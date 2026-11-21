@@ -80,12 +80,27 @@ function readFileAsDataUrl(file) {
   })
 }
 
-async function uploadAsset(mediaId, assetType, file) {
+function readImageSize(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight })
+    img.onerror = () => reject(new Error('The banner image could not be read'))
+    img.src = src
+  })
+}
+
+function isThreeByTwo(width, height) {
+  return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0
+    && Math.abs(width * 2 - height * 3) <= 1
+}
+
+async function uploadAsset(mediaId, assetType, file, size) {
   const localPreviewUrl = URL.createObjectURL(file)
   const { data, error } = await createMediaAssetUploadToken(mediaId, {
     assetType,
     contentType: file.type || (assetType === 'demoVideo' ? 'video/mp4' : 'image/jpeg'),
     fileName: file.name,
+    ...(assetType === 'image' && size ? { imageWidth: size.width, imageHeight: size.height } : {}),
   })
   if (!error && data?.uploadUrl && data.source === 's3') {
     const put = await fetch(data.uploadUrl, {
@@ -157,6 +172,7 @@ export default function MediaPage() {
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState('')
   const imageInputRef = useRef(null)
+  const imageBaselineRef = useRef('')
   const videoInputRef = useRef(null)
   const packageInputRef = useRef(null)
   const [tab, setTab] = useState('catalog')
@@ -207,12 +223,15 @@ export default function MediaPage() {
   }, [tab])
 
   const openCreate = () => {
+    imageBaselineRef.current = ''
     setEditingId(null)
     setDraft(emptyDraft)
     setEditorOpen(true)
   }
 
   const openEdit = (item) => {
+    const image = item.image || item.cover || ''
+    imageBaselineRef.current = image
     setEditingId(item.mediaId)
     setDraft({
       name: item.name || '',
@@ -262,6 +281,24 @@ export default function MediaPage() {
     setSaving(true)
     setMessage('')
     const payload = buildPayload()
+    const image = payload.image
+    if (image && image !== imageBaselineRef.current) {
+      try {
+        const size = await readImageSize(image)
+        if (!isThreeByTwo(size.width, size.height)) {
+          throw new Error('A media banner must be 3:2')
+        }
+        payload.imageWidth = size.width
+        payload.imageHeight = size.height
+      } catch (err) {
+        setSaving(false)
+        setMessageSeverity('error')
+        setMessage(err.message || 'A media banner must be 3:2')
+        return
+      }
+    } else if (editingId) {
+      delete payload.image
+    }
     const result = editingId
       ? await updateMedia(editingId, payload)
       : await publishMedia(payload)
@@ -283,6 +320,18 @@ export default function MediaPage() {
     setUploading(assetType)
     setMessage('')
     try {
+      let size = null
+      if (assetType === 'image') {
+        const url = URL.createObjectURL(file)
+        try {
+          size = await readImageSize(url)
+        } finally {
+          URL.revokeObjectURL(url)
+        }
+        if (!isThreeByTwo(size.width, size.height)) {
+          throw new Error('A media banner must be 3:2')
+        }
+      }
       let mediaId = editingId
       if (!mediaId) {
         if (!draft.name.trim()) {
@@ -296,12 +345,14 @@ export default function MediaPage() {
         mediaId = created.data?.media?.mediaId
         setEditingId(mediaId)
       }
-      const uploaded = await uploadAsset(mediaId, assetType, file)
+      const uploaded = await uploadAsset(mediaId, assetType, file, size)
       const patch =
         assetType === 'image'
           ? {
               ...(uploaded.objectKey ? { imageObjectKey: uploaded.objectKey } : {}),
               ...(uploaded.persistInlinePreview ? { image: uploaded.previewUrl } : {}),
+              imageWidth: size.width,
+              imageHeight: size.height,
             }
           : {
               ...(uploaded.objectKey ? { demoVideoObjectKey: uploaded.objectKey } : {}),
@@ -317,6 +368,7 @@ export default function MediaPage() {
           ? updated.data?.media?.image || updated.data?.media?.cover
           : updated.data?.media?.demoVideo) || uploaded.previewUrl
       setDraft((prev) => ({ ...prev, [assetType]: displayUrl }))
+      if (assetType === 'image') imageBaselineRef.current = displayUrl
       setMessageSeverity('success')
       setMessage(`${assetType === 'image' ? 'Image' : 'Demo video'} uploaded`)
       await loadCatalog()
@@ -675,7 +727,7 @@ export default function MediaPage() {
               fullWidth
               value={draft.image?.startsWith('data:') ? '(uploaded image)' : draft.image}
               onChange={(e) => setDraft({ ...draft, image: e.target.value })}
-              helperText="Paste a URL or upload a file below"
+              helperText="Paste a 3:2 banner URL or upload a 3:2 image"
             />
             {draft.image?.startsWith('data:') || (draft.image && !draft.image.startsWith('data:')) ? (
               <Box

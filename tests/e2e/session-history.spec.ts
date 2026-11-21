@@ -81,7 +81,7 @@ test('start session is disabled while a player session is active', async ({ page
   await signInAsVenueAdmin(page);
   await selectEnrolledPlayer(page, /Alex Runner/, { userId: 'user-demo-001' });
   await page.getByTestId('header-session-start').click();
-  await expect(page.getByTestId('menu-dashboard')).toHaveClass(/Mui-selected/);
+  await expect(page.getByTestId('menu-venue')).toHaveClass(/Mui-selected/);
 
   await openMenuItem(page, 'operations', 'menu-users');
   await expect(page.getByTestId('start-session-user-demo-001')).toBeDisabled();
