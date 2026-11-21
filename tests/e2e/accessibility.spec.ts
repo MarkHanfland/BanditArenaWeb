@@ -7,7 +7,7 @@ import { expandAllMenuGroups } from '../helpers/menuNav';
 // FR-SW-UI-021: an automated WCAG 2.2 A and AA check on the console. A violation fails the build.
 // Menus follow the role (FR-SW-AUTH-010), so each implemented page is reached by a role that owns it.
 const PAGE_SETS: Array<{ role: E2eAdminRole; cloudConsole: boolean; pages: string[] }> = [
-  { role: 'venueAdmin', cloudConsole: false, pages: ['dashboard', 'treadmill', 'services', 'events', 'config'] },
+  { role: 'venueAdmin', cloudConsole: true, pages: ['venue', 'venue-machines', 'reservations', 'venue-hours', 'users'] },
   {
     role: 'cloudAdmin',
     cloudConsole: true,
@@ -73,7 +73,7 @@ test('every page names itself with one level-1 heading and the menu is a labelle
   await expect(page.getByRole('navigation', { name: 'Console' })).toBeVisible();
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Bandit Arena Console');
-  await expect(page).toHaveTitle('Dashboard · Bandit Arena Console');
-  await page.getByTestId('menu-events').click();
-  await expect(page).toHaveTitle('Events · Bandit Arena Console');
+  await expect(page).toHaveTitle('Venue · Bandit Arena Console');
+  await page.getByTestId('menu-reservations').click();
+  await expect(page).toHaveTitle('Reservations · Bandit Arena Console');
 });
