@@ -5,6 +5,10 @@ import { treadmillStateInfo, treadmillStatusForSession } from './treadmillState.
 test('treadmillStateInfo maps standby and unknown', () => {
   assert.equal(treadmillStateInfo(5).label, 'Standby')
   assert.equal(treadmillStateInfo(null).label, 'Unknown')
+  assert.equal(treadmillStateInfo('USER_STANDBY').label, 'Standby')
+  assert.equal(treadmillStateInfo('SAFETY_STOP').color, 'error')
+  assert.equal(treadmillStateInfo('NOT_A_STATE').label, 'Unknown')
+  assert.equal(treadmillStatusForSession('USER_STANDBY', { sessionActive: false }).label, 'Standby')
 })
 
 test('without a Player session, a missing state shows Offline and standby stays Standby', () => {

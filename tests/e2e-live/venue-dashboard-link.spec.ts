@@ -8,10 +8,8 @@ const TEST_VENUE = 'Level 5 Venue A1'
  *
  *   $env:BANDIT_E2E_PASSWORD = '<test-venue-admin password>'
  *   $env:BANDIT_E2E_MACHINE_ID = '<instanceId>'
- *   $env:BANDIT_E2E_REMOTE_STOP = '1'   # optional: send Safety Stop and wait for the snapshot
+ *   $env:BANDIT_E2E_REMOTE_STOP = '1'   # optional: send Safety Stop, then release it with Safety Start
  *   npx playwright test -c playwright.live.config.ts venue-dashboard-link
- *
- * Remote stop leaves the machine latched; send safety-start afterwards.
  */
 test('venue dashboard shows a live machine link', async ({ page }) => {
   const password = process.env.BANDIT_E2E_PASSWORD
@@ -45,8 +43,14 @@ test('venue dashboard shows a live machine link', async ({ page }) => {
     await page.getByTestId(`venue-safety-stop-${machineId}`).click()
     await expect(page.getByTestId('venue-command-note')).toContainText('Safety stop sent', { timeout: 15_000 })
     // The machine applies the stop on its next ping and posts a SAFETY_STOP snapshot.
-    await expect(detail).toContainText('SAFETY_STOP', { timeout: 45_000 })
+    await expect(detail).toContainText('Safety Stop', { timeout: 45_000 })
     await expect(page.getByTestId('machine-events')).toContainText('safety stop', { timeout: 15_000 })
     await page.screenshot({ path: `${shots}/03-remote-safety-stop.png`, fullPage: true })
+
+    await page.getByTestId(`venue-safety-start-${machineId}`).click({ timeout: 30_000 })
+    await page.getByTestId('safety-start-confirm').click()
+    await expect(page.getByTestId('venue-command-note')).toContainText('Safety start sent', { timeout: 15_000 })
+    await expect(page.getByTestId(`venue-link-${machineId}`)).not.toContainText('Safety Stop', { timeout: 45_000 })
+    await page.screenshot({ path: `${shots}/04-remote-safety-start.png`, fullPage: true })
   }
 })

@@ -5,6 +5,11 @@ import {
   Button,
   Chip,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   Stack,
   TextField,
   Typography,
@@ -20,14 +25,23 @@ import {
   getMachineLive,
 } from '../../api/cloud'
 import { useVenue } from '../../session/VenueContext'
+import { treadmillStateInfo } from '../../device/treadmillState'
 import {
   buildVenueBoard,
   healthLabel,
   hoursLine,
+  serviceActions,
   serviceLabel,
+  stopNeedsConfirm,
   venueCalendarDate,
   venueZoneLabel,
 } from './venueDashboard'
+
+const SERVICE_ACTION_LABEL = {
+  'service-start': 'Start',
+  'service-stop': 'Stop',
+  'service-restart': 'Restart',
+}
 
 function openMenu(id) {
   window.dispatchEvent(new CustomEvent('bandit:open-menu', { detail: id }))
@@ -76,6 +90,10 @@ export default function VenueDashboardPage() {
   const [live, setLive] = useState(null)
   const [pingDraft, setPingDraft] = useState('10')
   const [reloadKey, setReloadKey] = useState(0)
+  const [starting, setStarting] = useState('')
+  const [startConfirmId, setStartConfirmId] = useState('')
+  const [serviceBusy, setServiceBusy] = useState('')
+  const [stopConfirm, setStopConfirm] = useState(null)
 
   const load = useCallback(async () => {
     if (venueCtx && venueCtx.ready === false) return
@@ -138,6 +156,16 @@ export default function VenueDashboardPage() {
     if (!result.error) setReloadKey((value) => value + 1)
   }
 
+  const remoteStart = async (instanceId) => {
+    setStartConfirmId('')
+    setStarting(instanceId)
+    setCommandNote('')
+    const result = await sendMachineCommand(venueId, instanceId, { type: 'safety-start' })
+    setStarting('')
+    setCommandNote(result.error || 'Safety start sent. The machine releases the stop on its next ping.')
+    if (!result.error) setReloadKey((value) => value + 1)
+  }
+
   useEffect(() => {
     if (!selectedId || !venueId) {
       setLive(null)
@@ -156,11 +184,21 @@ export default function VenueDashboardPage() {
     }
   }, [selectedId, venueId])
 
-  const sendService = async (type) => {
-    const name = live?.machine?.services?.[0]?.serviceName
+  const sendService = async (type, name) => {
+    setStopConfirm(null)
     if (!selectedId || !name) return
+    setServiceBusy(name)
     const result = await sendMachineCommand(venueId, selectedId, { type, serviceName: name })
-    setCommandNote(result.error || `${type} sent for ${name}.`)
+    setServiceBusy('')
+    setCommandNote(result.error || `${SERVICE_ACTION_LABEL[type]} sent for ${name}. The machine applies it on its next ping.`)
+  }
+
+  const requestService = (type, service) => {
+    if (type === 'service-stop' && stopNeedsConfirm(service)) {
+      setStopConfirm(service.serviceName)
+      return
+    }
+    sendService(type, service.serviceName)
   }
 
   const savePing = async () => {
@@ -256,7 +294,7 @@ export default function VenueDashboardPage() {
                       <Stack spacing={0.5} sx={{ mb: 1.5 }}>
                         <Typography variant="body2" color="text.secondary" data-testid={`venue-link-${card.instanceId}`}>
                           {linkUp
-                            ? `Link up${live.treadmillState ? ` · ${live.treadmillState}` : ''}`
+                            ? `Link up${live.treadmillState ? ` · ${treadmillStateInfo(live.treadmillState).label}` : ''}`
                             : 'Machine link is down. Remote stop is unavailable.'}
                         </Typography>
                         <Typography variant="body2" color="text.secondary">
@@ -289,6 +327,18 @@ export default function VenueDashboardPage() {
                         >
                           {stopping === card.instanceId ? 'Sending stop' : 'Safety stop'}
                         </Button>
+                        {live.safetyLatched ? (
+                          <Button
+                            variant="outlined"
+                            color="success"
+                            disabled={!linkUp || starting === card.instanceId}
+                            onClick={() => setStartConfirmId(card.instanceId)}
+                            sx={{ minHeight: 44 }}
+                            data-testid={`venue-safety-start-${card.instanceId}`}
+                          >
+                            {starting === card.instanceId ? 'Sending start' : 'Safety start'}
+                          </Button>
+                        ) : null}
                         <Button variant="outlined" onClick={() => setSelectedId(card.instanceId)} sx={{ minHeight: 44 }} data-testid={`venue-open-machine-${card.instanceId}`}>
                           Machine
                         </Button>
@@ -303,26 +353,48 @@ export default function VenueDashboardPage() {
                 <Typography component="h3" variant="h6">{live.machine.displayName}</Typography>
                 <Typography variant="body2" color="text.secondary">
                   {live.machine.linkUp ? `Link up · snapshots every ${live.snapshotIntervalSeconds || 10}s` : 'Link down'}
-                  {live.machine.treadmillState ? ` · ${live.machine.treadmillState}` : ''}
+                  {live.machine.treadmillState ? ` · ${treadmillStateInfo(live.machine.treadmillState).label}` : ''}
                 </Typography>
                 <Typography variant="body2">Safety events</Typography>
                 <Stack data-testid="machine-events">
                   {(live.transitions || []).length ? live.transitions.map((item) => (
                     <Typography key={`${item.at}-${item.seq}`} variant="body2">
-                      {item.at} · {item.treadmillState}{item.safetyLatched ? ' · safety stop' : ''}
+                      {item.at} · {treadmillStateInfo(item.treadmillState).label}{item.safetyLatched ? ' · safety stop' : ''}
                     </Typography>
                   )) : <Typography variant="body2" color="text.secondary">No safety transitions yet.</Typography>}
                 </Stack>
                 <Typography variant="body2">Services</Typography>
-                <Stack data-testid="machine-services">
+                <Stack data-testid="machine-services" spacing={0.5}>
                   {(live.machine.services || []).map((service) => (
-                    <Typography key={service.serviceName} variant="body2">
-                      {service.serviceName} · {serviceLabel(service)}
-                    </Typography>
+                    <Stack
+                      key={service.serviceName}
+                      direction="row"
+                      spacing={1}
+                      useFlexGap
+                      flexWrap="wrap"
+                      sx={{ alignItems: 'center' }}
+                      data-testid={`machine-service-${service.serviceName}`}
+                    >
+                      <Typography variant="body2" sx={{ minWidth: 220 }}>
+                        {service.serviceName} · {serviceLabel(service)}
+                        {service.restartCount ? ` · restarted ${service.restartCount}×` : ''}
+                      </Typography>
+                      {service.safetyCritical ? <Chip size="small" label="Safety-critical" color="warning" variant="outlined" /> : null}
+                      {serviceActions(service).map((type) => (
+                        <Button
+                          key={type}
+                          size="small"
+                          color={type === 'service-stop' ? 'error' : 'primary'}
+                          disabled={!live.machine.linkUp || serviceBusy === service.serviceName}
+                          onClick={() => requestService(type, service)}
+                          sx={{ minHeight: 36 }}
+                          data-testid={`machine-service-${type}-${service.serviceName}`}
+                        >
+                          {SERVICE_ACTION_LABEL[type]}
+                        </Button>
+                      ))}
+                    </Stack>
                   ))}
-                </Stack>
-                <Stack direction="row" spacing={1}>
-                  <Button sx={{ minHeight: 44 }} disabled={!live.machine.services?.length} onClick={() => sendService('service-restart')}>Restart first service</Button>
                 </Stack>
                 <TextField
                   label="Telemetry ping seconds"
@@ -338,6 +410,47 @@ export default function VenueDashboardPage() {
           </>
         ) : null}
       </Stack>
+      <Dialog open={Boolean(stopConfirm)} onClose={() => setStopConfirm(null)} aria-labelledby="service-stop-confirm-title">
+        <DialogTitle id="service-stop-confirm-title">Stop {stopConfirm}?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            {stopConfirm} is safety-critical. Stopping it takes the machine out of supervised operation.
+            Confirm only if nobody is on the machine and you intend to take it out of service.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setStopConfirm(null)} sx={{ minHeight: 44 }}>Cancel</Button>
+          <Button
+            color="error"
+            variant="contained"
+            onClick={() => sendService('service-stop', stopConfirm)}
+            sx={{ minHeight: 44 }}
+            data-testid="service-stop-confirm"
+          >
+            Stop {stopConfirm}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog open={Boolean(startConfirmId)} onClose={() => setStartConfirmId('')} aria-labelledby="safety-start-confirm-title">
+        <DialogTitle id="safety-start-confirm-title">Release the safety stop?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            The machine can move again once the stop is released. Check in person that the player is safe and the deck is clear first.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setStartConfirmId('')} sx={{ minHeight: 44 }}>Cancel</Button>
+          <Button
+            color="success"
+            variant="contained"
+            onClick={() => remoteStart(startConfirmId)}
+            sx={{ minHeight: 44 }}
+            data-testid="safety-start-confirm"
+          >
+            Release stop
+          </Button>
+        </DialogActions>
+      </Dialog>
     </PageScaffold>
   )
 }

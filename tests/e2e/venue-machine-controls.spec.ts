@@ -1,0 +1,73 @@
+import { expect, test } from '@playwright/test';
+import { signInAs } from '../helpers/auth';
+import { createCloudFixture, mockConsoleApis } from '../helpers/mockApis';
+
+function linkedFixture({ safetyLatched = false } = {}) {
+  const fixture = createCloudFixture();
+  Object.assign(fixture.instances[0], {
+    linkUp: true,
+    healthState: 'healthy',
+    lastSeen: new Date().toISOString(),
+    treadmillState: safetyLatched ? 'SAFETY_STOP' : 'USER_STANDBY',
+    safetyLatched,
+    services: [
+      { serviceName: 'CameraSimulator', running: false, enabled: true, failed: false, lifecycle: 'session', safetyCritical: false, restartCount: 0 },
+      { serviceName: 'SafetyController', running: true, enabled: true, failed: false, lifecycle: 'core', safetyCritical: true, restartCount: 0 },
+      { serviceName: 'UserController', running: false, enabled: true, failed: true, lifecycle: 'core', safetyCritical: false, restartCount: 3 },
+    ],
+  });
+  return fixture;
+}
+
+test.describe('FR-SW-UI-018 remote machine controls on the venue dashboard', () => {
+  test('each service row has its own actions, and stopping a safety-critical service is confirmed', async ({ page }) => {
+    const fixture = linkedFixture();
+    await mockConsoleApis(page, fixture);
+    await signInAs(page, 'venueAdmin');
+
+    await expect(page.getByTestId('venue-link-i1')).toContainText('Link up · Standby');
+    await page.getByTestId('venue-open-machine-i1').click();
+    await expect(page.getByTestId('machine-detail')).toContainText('Standby');
+
+    await expect(page.getByTestId('machine-service-CameraSimulator')).toContainText('starts with a session');
+    await expect(page.getByTestId('machine-service-CameraSimulator').getByRole('button')).toHaveCount(0);
+    await expect(page.getByTestId('machine-service-UserController')).toContainText('failed · restarted 3×');
+    await expect(page.getByTestId('machine-service-SafetyController')).toContainText('Safety-critical');
+
+    await page.getByTestId('machine-service-service-start-UserController').click();
+    await expect(page.getByTestId('venue-command-note')).toContainText('Start sent for UserController');
+
+    await page.getByTestId('machine-service-service-stop-SafetyController').click();
+    await expect(page.getByRole('dialog')).toContainText('SafetyController is safety-critical');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    expect(fixture.machineCommands.map((command) => command.type)).toEqual(['service-start']);
+
+    await page.getByTestId('machine-service-service-stop-SafetyController').click();
+    await page.getByTestId('service-stop-confirm').click();
+    await expect(page.getByTestId('venue-command-note')).toContainText('Stop sent for SafetyController');
+    expect(fixture.machineCommands).toEqual([
+      expect.objectContaining({ instanceId: 'i1', type: 'service-start', serviceName: 'UserController' }),
+      expect.objectContaining({ instanceId: 'i1', type: 'service-stop', serviceName: 'SafetyController' }),
+    ]);
+  });
+
+  test('a stopped machine offers Safety start after a confirmation', async ({ page }) => {
+    const fixture = linkedFixture({ safetyLatched: true });
+    await mockConsoleApis(page, fixture);
+    await signInAs(page, 'venueAdmin');
+
+    await expect(page.getByTestId('venue-link-i1')).toContainText('Safety Stop');
+    await page.getByTestId('venue-safety-start-i1').click();
+    await expect(page.getByRole('dialog')).toContainText('Release the safety stop?');
+    await page.getByTestId('safety-start-confirm').click();
+    await expect(page.getByTestId('venue-command-note')).toContainText('Safety start sent');
+    expect(fixture.machineCommands).toEqual([expect.objectContaining({ instanceId: 'i1', type: 'safety-start' })]);
+  });
+
+  test('a running machine does not offer Safety start', async ({ page }) => {
+    await mockConsoleApis(page, linkedFixture());
+    await signInAs(page, 'venueAdmin');
+    await expect(page.getByTestId('venue-safety-stop-i1')).toBeEnabled();
+    await expect(page.getByTestId('venue-safety-start-i1')).toHaveCount(0);
+  });
+});

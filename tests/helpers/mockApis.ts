@@ -218,6 +218,7 @@ export function createCloudFixture() {
     maintenance,
     tickets,
     diagCommands,
+    machineCommands: [] as Array<Record<string, unknown>>,
     orders,
     quotes,
     cycles: [] as Array<Record<string, unknown>>,
@@ -395,20 +396,41 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
           localApiUrl: device.localApiUrl || '',
           healthState: device.healthState || 'unknown',
           lastSeen: device.lastSeen || null,
+          linkUp: device.linkUp === true,
+          treadmillState: device.treadmillState || null,
+          safetyLatched: device.safetyLatched === true,
         }));
       return json({ message: 'Venue details', venue: { ...venue, machines } });
     }
     const machineCommand = path.match(/^\/venues\/([^/]+)\/devices\/([^/]+)\/commands$/);
     if (machineCommand && method === 'POST') {
+      const body = route.request().postDataJSON() || {};
+      const command = {
+        commandId: `cmd-mock-${fixture.machineCommands.length + 1}`,
+        instanceId: decodeURIComponent(machineCommand[2]),
+        type: body.type || 'safety-stop',
+        serviceName: body.serviceName || null,
+        status: 'queued',
+      };
+      fixture.machineCommands.push(command);
+      return json({ message: 'Command queued', command }, 202);
+    }
+    const machineLive = path.match(/^\/venues\/([^/]+)\/devices\/([^/]+)\/live$/);
+    if (machineLive && method === 'GET') {
+      const device = (fixture.instances || []).find((entry) => entry.instanceId === decodeURIComponent(machineLive[2]));
+      if (!device) return json({ error: 'Machine not found' }, 404);
       return json({
-        message: 'Command queued',
-        command: {
-          commandId: 'cmd-mock-1',
-          instanceId: decodeURIComponent(machineCommand[2]),
-          type: 'safety-stop',
-          status: 'queued',
+        machine: {
+          instanceId: device.instanceId,
+          displayName: device.displayName || device.instanceId,
+          linkUp: device.linkUp === true,
+          treadmillState: device.treadmillState || null,
+          safetyLatched: device.safetyLatched === true,
+          services: device.services || [],
         },
-      }, 202);
+        transitions: device.transitions || [],
+        snapshotIntervalSeconds: 1,
+      });
     }
     if (venueItem && method === 'PATCH') {
       const body = route.request().postDataJSON() || {};

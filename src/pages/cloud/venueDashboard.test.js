@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildVenueBoard, healthLabel, hoursLine, serviceLabel, venueCalendarDate } from './venueDashboard.js'
+import {
+  buildVenueBoard,
+  healthLabel,
+  hoursLine,
+  serviceActions,
+  serviceLabel,
+  stopNeedsConfirm,
+  venueCalendarDate,
+} from './venueDashboard.js'
 
 const now = new Date('2026-11-19T20:15:00.000Z')
 
@@ -71,4 +79,13 @@ test('an idle machine reports health: unhealthy needs attention and session serv
   assert.equal(serviceLabel({ serviceName: 'UserController', running: false, failed: true, lifecycle: 'core' }), 'failed')
   assert.equal(serviceLabel({ serviceName: 'TreadmillController', running: true, failed: false, lifecycle: 'core' }), 'running')
   assert.equal(serviceLabel({ serviceName: 'Legacy', running: false }), 'stopped')
+})
+
+test('service rows offer only the actions that make sense, and a safety-critical stop is confirmed', () => {
+  assert.deepEqual(serviceActions({ running: true, lifecycle: 'core' }), ['service-restart', 'service-stop'])
+  assert.deepEqual(serviceActions({ running: false, lifecycle: 'core' }), ['service-start'])
+  assert.deepEqual(serviceActions({ running: false, failed: false, lifecycle: 'session' }), [])
+  assert.deepEqual(serviceActions({ running: false, failed: true, lifecycle: 'session' }), ['service-start'])
+  assert.equal(stopNeedsConfirm({ serviceName: 'SafetyController', safetyCritical: true }), true)
+  assert.equal(stopNeedsConfirm({ serviceName: 'UserController', safetyCritical: false }), false)
 })

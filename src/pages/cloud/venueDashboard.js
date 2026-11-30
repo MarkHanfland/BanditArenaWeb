@@ -66,6 +66,21 @@ export function serviceLabel(service) {
   return 'stopped'
 }
 
+/**
+ * Remote actions offered on a service row. A session-scoped service that is stopped between
+ * sessions is started by the session, not by staff.
+ */
+export function serviceActions(service) {
+  if (service?.running) return ['service-restart', 'service-stop']
+  if (service?.lifecycle === 'session' && !service?.failed) return []
+  return ['service-start']
+}
+
+/** Stopping a safety-critical service takes the machine out of supervised operation. */
+export function stopNeedsConfirm(service) {
+  return service?.safetyCritical === true
+}
+
 export function heardFromLabel(iso, now, timeZone) {
   const ms = Date.parse(iso || '')
   if (!Number.isFinite(ms)) return ''
