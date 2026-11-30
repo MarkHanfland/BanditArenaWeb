@@ -24,6 +24,7 @@ import {
   buildVenueBoard,
   healthLabel,
   hoursLine,
+  serviceLabel,
   venueCalendarDate,
   venueZoneLabel,
 } from './venueDashboard'
@@ -316,7 +317,7 @@ export default function VenueDashboardPage() {
                 <Stack data-testid="machine-services">
                   {(live.machine.services || []).map((service) => (
                     <Typography key={service.serviceName} variant="body2">
-                      {service.serviceName} · {service.running ? 'running' : 'stopped'}
+                      {service.serviceName} · {serviceLabel(service)}
                     </Typography>
                   ))}
                 </Stack>

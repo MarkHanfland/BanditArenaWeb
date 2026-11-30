@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildVenueBoard, hoursLine, venueCalendarDate } from './venueDashboard.js'
+import { buildVenueBoard, healthLabel, hoursLine, serviceLabel, venueCalendarDate } from './venueDashboard.js'
 
 const now = new Date('2026-11-19T20:15:00.000Z')
 
@@ -54,4 +54,21 @@ test('a venue-local date follows the venue clock, not UTC', () => {
 test('hours say when the venue is closed', () => {
   assert.equal(hoursLine({ closed: 'holiday' }), 'Closed today for a holiday')
   assert.equal(hoursLine({ closed: 'hours' }), 'Closed today')
+})
+
+test('an idle machine reports health: unhealthy needs attention and session services are not stopped', () => {
+  assert.equal(healthLabel('unhealthy'), 'A safety-critical service has failed')
+  const board = buildVenueBoard({
+    now,
+    timeZone: 'America/Chicago',
+    machines: [{ instanceId: 'bay-1', displayName: 'Bay 1', healthState: 'unhealthy', lastSeen: '2026-11-19T20:14:50.000Z' }],
+    users: [],
+    sessions: [],
+    reservations: [],
+  })
+  assert.equal(board.attention, 1)
+  assert.equal(serviceLabel({ serviceName: 'CameraSimulator', running: false, failed: false, lifecycle: 'session' }), 'starts with a session')
+  assert.equal(serviceLabel({ serviceName: 'UserController', running: false, failed: true, lifecycle: 'core' }), 'failed')
+  assert.equal(serviceLabel({ serviceName: 'TreadmillController', running: true, failed: false, lifecycle: 'core' }), 'running')
+  assert.equal(serviceLabel({ serviceName: 'Legacy', running: false }), 'stopped')
 })

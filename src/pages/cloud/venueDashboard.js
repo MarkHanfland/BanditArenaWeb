@@ -3,7 +3,7 @@
  * Plain functions so the board can be tested without the page.
  */
 
-const ATTENTION = new Set(['stale', 'degraded', 'identity_mismatch', 'revoked'])
+const ATTENTION = new Set(['stale', 'degraded', 'unhealthy', 'identity_mismatch', 'revoked'])
 
 const ACTIVITY_ORDER = { playing: 0, 'checked-in': 1, booked: 2, upcoming: 3, open: 4 }
 
@@ -51,10 +51,19 @@ export function healthLabel(healthState) {
     case 'healthy': return 'Cloud reports healthy'
     case 'stale': return 'Cloud has not heard from this machine lately'
     case 'degraded': return 'Cloud reports a problem'
+    case 'unhealthy': return 'A safety-critical service has failed'
     case 'identity_mismatch': return 'The machine identity does not match its record'
     case 'revoked': return 'This machine is revoked'
     default: return 'Cloud has not reported health'
   }
+}
+
+/** A session-scoped service is stopped between sessions without having failed. */
+export function serviceLabel(service) {
+  if (service?.failed) return 'failed'
+  if (service?.running) return 'running'
+  if (service?.lifecycle === 'session') return 'starts with a session'
+  return 'stopped'
 }
 
 export function heardFromLabel(iso, now, timeZone) {
