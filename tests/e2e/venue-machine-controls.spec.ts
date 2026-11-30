@@ -34,8 +34,12 @@ test.describe('FR-SW-UI-018 remote machine controls on the venue dashboard', () 
     await expect(page.getByTestId('machine-service-UserController')).toContainText('failed · restarted 3×');
     await expect(page.getByTestId('machine-service-SafetyController')).toContainText('Safety-critical');
 
+    await expect(page.getByTestId('machine-commands')).toContainText('No remote commands yet');
     await page.getByTestId('machine-service-service-start-UserController').click();
     await expect(page.getByTestId('venue-command-note')).toContainText('Start sent for UserController');
+    await expect(page.getByTestId('machine-command-cmd-mock-1')).toContainText('Start UserController · waiting for the machine');
+    Object.assign(fixture.machineCommands[0], { status: 'refused', detail: 'The machine could not start UserController' });
+    await expect(page.getByTestId('machine-command-cmd-mock-1')).toContainText('refused: The machine could not start UserController');
 
     await page.getByTestId('machine-service-service-stop-SafetyController').click();
     await expect(page.getByRole('dialog')).toContainText('SafetyController is safety-critical');

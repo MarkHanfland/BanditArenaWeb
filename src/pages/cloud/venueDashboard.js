@@ -81,6 +81,27 @@ export function stopNeedsConfirm(service) {
   return service?.safetyCritical === true
 }
 
+const COMMAND_NAMES = {
+  'safety-stop': 'Safety stop',
+  'safety-start': 'Safety start',
+  'service-start': 'Start',
+  'service-stop': 'Stop',
+  'service-restart': 'Restart',
+  'config-patch': 'Configuration change',
+}
+
+/** One line for a remote command and what the machine did with it. */
+export function commandLabel(command) {
+  const name = COMMAND_NAMES[command?.type] || String(command?.type || 'Command')
+  const what = command?.serviceName ? `${name} ${command.serviceName}` : name
+  switch (command?.status) {
+    case 'applied': return { text: `${what} · applied`, color: 'success' }
+    case 'refused': return { text: `${what} · refused${command.detail ? `: ${command.detail}` : ''}`, color: 'error' }
+    case 'expired': return { text: `${what} · expired before the machine picked it up`, color: 'warning' }
+    default: return { text: `${what} · waiting for the machine`, color: 'info' }
+  }
+}
+
 export function heardFromLabel(iso, now, timeZone) {
   const ms = Date.parse(iso || '')
   if (!Number.isFinite(ms)) return ''

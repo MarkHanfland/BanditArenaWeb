@@ -411,7 +411,8 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
         type: body.type || 'safety-stop',
         serviceName: body.serviceName || null,
         status: 'queued',
-      };
+        requestedAt: new Date().toISOString(),
+      } as Record<string, unknown>;
       fixture.machineCommands.push(command);
       return json({ message: 'Command queued', command }, 202);
     }
@@ -429,6 +430,7 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
           services: device.services || [],
         },
         transitions: device.transitions || [],
+        commands: fixture.machineCommands.filter((command) => command.instanceId === device.instanceId).slice().reverse(),
         snapshotIntervalSeconds: 1,
       });
     }

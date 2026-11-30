@@ -28,6 +28,7 @@ import { useVenue } from '../../session/VenueContext'
 import { treadmillStateInfo } from '../../device/treadmillState'
 import {
   buildVenueBoard,
+  commandLabel,
   healthLabel,
   hoursLine,
   serviceActions,
@@ -395,6 +396,18 @@ export default function VenueDashboardPage() {
                       ))}
                     </Stack>
                   ))}
+                </Stack>
+                <Typography variant="body2">Recent commands</Typography>
+                <Stack data-testid="machine-commands" spacing={0.5}>
+                  {(live.commands || []).length ? live.commands.map((command) => {
+                    const label = commandLabel(command)
+                    return (
+                      <Stack key={command.commandId} direction="row" spacing={1} sx={{ alignItems: 'center' }} data-testid={`machine-command-${command.commandId}`}>
+                        <Chip size="small" variant="outlined" color={label.color} label={command.status || 'queued'} />
+                        <Typography variant="body2">{command.requestedAt} · {label.text}</Typography>
+                      </Stack>
+                    )
+                  }) : <Typography variant="body2" color="text.secondary">No remote commands yet.</Typography>}
                 </Stack>
                 <TextField
                   label="Telemetry ping seconds"

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildVenueBoard,
+  commandLabel,
   healthLabel,
   hoursLine,
   serviceActions,
@@ -88,4 +89,21 @@ test('service rows offer only the actions that make sense, and a safety-critical
   assert.deepEqual(serviceActions({ running: false, failed: true, lifecycle: 'session' }), ['service-start'])
   assert.equal(stopNeedsConfirm({ serviceName: 'SafetyController', safetyCritical: true }), true)
   assert.equal(stopNeedsConfirm({ serviceName: 'UserController', safetyCritical: false }), false)
+})
+
+test('a remote command says whether the machine applied it, refused it, or never picked it up', () => {
+  assert.deepEqual(commandLabel({ type: 'service-restart', serviceName: 'UserController', status: 'queued' }), {
+    text: 'Restart UserController · waiting for the machine',
+    color: 'info',
+  })
+  assert.equal(commandLabel({ type: 'safety-stop', status: 'applied' }).text, 'Safety stop · applied')
+  assert.deepEqual(commandLabel({
+    type: 'config-patch',
+    status: 'refused',
+    detail: 'Configuration updates are blocked while the treadmill is operating',
+  }), {
+    text: 'Configuration change · refused: Configuration updates are blocked while the treadmill is operating',
+    color: 'error',
+  })
+  assert.equal(commandLabel({ type: 'safety-start', status: 'expired' }).color, 'warning')
 })
