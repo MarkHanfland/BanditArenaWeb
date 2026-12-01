@@ -14,7 +14,7 @@ const menus = (...groups) => new Set(getAllowedMenuIds(as(...groups)))
 
 // FR-SW-UI-014: each role in the FR-SW-AUTH-001 table sees only its permitted menus.
 test('Front Desk sees reservations, Player lookup, and incidents only', () => {
-  assert.deepEqual([...menus('bandit-front-desk')].sort(), ['incidents', 'reservations', 'users'])
+  assert.deepEqual([...menus('bandit-front-desk')].sort(), ['incidents', 'reservations', 'users', 'venue'])
   assert.ok(!menus('bandit-front-desk').has('venue-hours'))
   assert.ok(!menus('bandit-front-desk').has('audit'))
   assert.ok(!menus('bandit-front-desk').has('notifications'))

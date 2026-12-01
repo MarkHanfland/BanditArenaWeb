@@ -81,8 +81,10 @@ export default function VenueDashboardPage() {
   const venueCtx = useVenue()
   const venueId = venueCtx?.venueId || ''
   const { user } = useAuth()
-  // The API takes machine commands and live detail from venue admins and above only.
-  const canControl = cloudCapabilities(user).venueAdmin
+  const caps = cloudCapabilities(user)
+  // The API takes Safety Stop and Start from Front Desk up; service commands and live detail from venue admins up.
+  const canStop = caps.frontDesk
+  const canControl = caps.venueAdmin
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [bookNote, setBookNote] = useState('')
@@ -245,9 +247,11 @@ export default function VenueDashboardPage() {
               <Button variant="outlined" onClick={() => openMenu('reservations')} sx={{ minHeight: 44 }} data-testid="venue-open-reservations">
                 Today&apos;s book
               </Button>
-              <Button variant="outlined" onClick={() => openMenu('venue-machines')} sx={{ minHeight: 44 }} data-testid="venue-open-machines">
-                Names and addresses
-              </Button>
+              {canControl ? (
+                <Button variant="outlined" onClick={() => openMenu('venue-machines')} sx={{ minHeight: 44 }} data-testid="venue-open-machines">
+                  Names and addresses
+                </Button>
+              ) : null}
               <Button variant="text" onClick={() => setReloadKey((value) => value + 1)} sx={{ minHeight: 44 }} data-testid="venue-dashboard-refresh">
                 Refresh
               </Button>
@@ -322,7 +326,7 @@ export default function VenueDashboardPage() {
                           ))}
                         </Stack>
                       ) : null}
-                      {canControl ? (
+                      {canStop ? (
                         <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
                           <Button
                             variant="contained"
@@ -346,13 +350,15 @@ export default function VenueDashboardPage() {
                               {starting === card.instanceId ? 'Sending start' : 'Safety start'}
                             </Button>
                           ) : null}
-                          <Button variant="outlined" onClick={() => setSelectedId(card.instanceId)} sx={{ minHeight: 44 }} data-testid={`venue-open-machine-${card.instanceId}`}>
-                            Machine
-                          </Button>
+                          {canControl ? (
+                            <Button variant="outlined" onClick={() => setSelectedId(card.instanceId)} sx={{ minHeight: 44 }} data-testid={`venue-open-machine-${card.instanceId}`}>
+                              Machine
+                            </Button>
+                          ) : null}
                         </Stack>
                       ) : (
-                        <Typography variant="body2" color="text.secondary" data-testid={`venue-stop-needs-admin-${card.instanceId}`}>
-                          Safety Stop from the console needs a venue admin. Use the machine&apos;s emergency stop.
+                        <Typography variant="body2" color="text.secondary" data-testid={`venue-stop-local-${card.instanceId}`}>
+                          Use the Safety Stop button at the top of this console, or the machine&apos;s emergency stop.
                         </Typography>
                       )}
                     </Box>

@@ -132,9 +132,9 @@ const roleCases: RoleCase[] = [
   },
   {
     roleId: 'frontDesk',
-    expected: ['menu-reservations', 'menu-users', 'menu-incidents', 'menu-group-venue'],
+    expected: ['menu-venue', 'menu-reservations', 'menu-users', 'menu-incidents', 'menu-group-venue'],
     expectedDisabled: [],
-    notExpected: ['menu-dashboard', 'menu-venue', 'menu-staff', 'menu-sessions', 'menu-billing', 'menu-media', 'menu-fleet', 'menu-onboarding', 'menu-group-organization', 'menu-group-fleet'],
+    notExpected: ['menu-dashboard', 'menu-staff', 'menu-sessions', 'menu-billing', 'menu-media', 'menu-fleet', 'menu-onboarding', 'menu-group-organization', 'menu-group-fleet'],
   },
   {
     roleId: 'orgAdmin',

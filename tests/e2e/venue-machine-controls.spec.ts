@@ -75,13 +75,26 @@ test.describe('FR-SW-UI-018 remote machine controls on the venue dashboard', () 
     await expect(page.getByTestId('venue-safety-start-i1')).toHaveCount(0);
   });
 
-  test('an operator sees no machine commands, which the API would refuse', async ({ page }) => {
+  test('Front Desk can stop and release a machine but gets no service controls', async ({ page }) => {
+    const fixture = linkedFixture({ safetyLatched: true });
+    await mockConsoleApis(page, fixture);
+    await signInAs(page, 'frontDesk');
+    await page.getByTestId('menu-venue').click();
+    await expect(page.getByTestId('venue-link-i1')).toContainText('Safety Stop');
+    await expect(page.getByTestId('venue-safety-stop-i1')).toBeEnabled();
+    await expect(page.getByTestId('venue-open-machine-i1')).toHaveCount(0);
+    await expect(page.getByTestId('venue-open-machines')).toHaveCount(0);
+    await page.getByTestId('venue-safety-start-i1').click();
+    await page.getByTestId('safety-start-confirm').click();
+    await expect(page.getByTestId('venue-command-note')).toContainText('Safety start sent');
+    expect(fixture.machineCommands).toEqual([expect.objectContaining({ instanceId: 'i1', type: 'safety-start' })]);
+  });
+
+  test('an operator on the machine console is pointed to its own Safety Stop button', async ({ page }) => {
     await mockConsoleApis(page, linkedFixture({ safetyLatched: true }));
     await signInAs(page, 'operator');
-    await expect(page.getByTestId('venue-link-i1')).toContainText('Safety Stop');
-    await expect(page.getByTestId('venue-stop-needs-admin-i1')).toContainText('needs a venue admin');
+    await expect(page.getByTestId('venue-stop-local-i1')).toContainText('Safety Stop button at the top');
     await expect(page.getByTestId('venue-safety-stop-i1')).toHaveCount(0);
-    await expect(page.getByTestId('venue-safety-start-i1')).toHaveCount(0);
     await expect(page.getByTestId('venue-open-machine-i1')).toHaveCount(0);
   });
 });
