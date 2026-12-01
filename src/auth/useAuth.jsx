@@ -74,12 +74,25 @@ export function AuthProvider({
       return
     }
 
+    if (onE2eSignOut) {
+      setAccessToken(null)
+      setIdToken(null)
+      setUser(null)
+      onE2eSignOut()
+      return
+    }
+
     // Return to Amplify Authenticator sign-in (e.g. after 401 when refresh fails).
-    await signOut()
+    try {
+      await signOut()
+    } catch (err) {
+      // Without a network the sign-out call fails; the local session still ends.
+      console.warn('[Auth] signOut failed:', err)
+    }
     setAccessToken(null)
     setIdToken(null)
     setUser(null)
-  }, [localBypass])
+  }, [localBypass, onE2eSignOut])
 
   const refreshAccessToken = useCallback(async () => {
     if (localBypass) {

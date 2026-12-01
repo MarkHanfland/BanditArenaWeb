@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { attachSessionRecovery } from '../../auth/expiredSession'
+import { attachSessionRecovery, sessionNeedsSignIn } from '../../auth/expiredSession'
 import { getDeviceApiBaseUrl } from '../../config/runtime'
 
 const deviceApi = axios.create({
@@ -37,6 +37,7 @@ deviceApi.interceptors.request.use((config) => {
 attachSessionRecovery(deviceApi, {
   refresh: () => (_refreshCallback ? _refreshCallback() : false),
   signedIn: () => Boolean(_authToken),
+  expired: () => sessionNeedsSignIn(_authToken),
   onSignIn: () => {
     if (_loginCallback) _loginCallback()
   },

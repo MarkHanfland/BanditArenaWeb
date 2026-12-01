@@ -71,6 +71,15 @@ const GROUP_BY_ROLE = {
   [ROLE_SUPPORT]: 'bandit-support',
 }
 
+/** A mock token; with e2eTokenTtl=<seconds> it carries an exp so a test can let the login expire. */
+function mockAccessToken() {
+  const ttl = Number(new URLSearchParams(window.location.search).get('e2eTokenTtl'))
+  if (!(ttl > 0)) return '__e2e_mock_token__'
+  const body = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + ttl }))
+    .replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')
+  return `e2e.${body}.mock`
+}
+
 export default function MockLoginShell() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -101,7 +110,7 @@ export default function MockLoginShell() {
 
     setError('')
     setSession({
-      accessToken: '__e2e_mock_token__',
+      accessToken: mockAccessToken(),
       user: {
         userId: username.trim(),
         username: username.trim(),

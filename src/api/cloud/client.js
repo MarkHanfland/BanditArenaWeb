@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-import { attachSessionRecovery } from '../../auth/expiredSession'
+import { attachSessionRecovery, sessionNeedsSignIn } from '../../auth/expiredSession'
 
 import { getCloudApiBaseUrl } from '../../config/runtime'
 
@@ -144,6 +144,8 @@ attachSessionRecovery(cloudApi, {
   refresh: () => (_refreshCallback ? _refreshCallback() : false),
 
   signedIn: () => Boolean(_authToken),
+
+  expired: () => sessionNeedsSignIn(_authToken),
 
   onSignIn: () => {
 

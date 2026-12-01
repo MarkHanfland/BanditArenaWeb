@@ -22,12 +22,20 @@ export function sessionNeedsSignIn(token, now = Date.now()) {
   return exp !== null && exp <= now
 }
 
+/** No answer from the API itself: a gateway error, a timeout, or no network. */
+export function gatewayFailure(status) {
+  return status == null || status === 502 || status === 503 || status === 504
+}
+
 /**
- * A 401 is a dead session. Refresh once; if that does not produce a token, leave for sign-in.
+ * A 401 is a dead session, and so is a gateway failure once the token has expired: the console
+ * cannot tell the two apart and must not leave the user on an error. Refresh once; if that does
+ * not produce a token, leave for sign-in.
  * @returns {'stay' | 'retry' | 'sign-in'}
  */
-export async function recoverExpiredSession({ status, alreadyRetried, refresh, signedIn }) {
-  if (status !== 401 || alreadyRetried) return 'stay'
+export async function recoverExpiredSession({ status, alreadyRetried, refresh, signedIn, expired = () => false }) {
+  if (alreadyRetried) return 'stay'
+  if (status !== 401 && !(gatewayFailure(status) && expired())) return 'stay'
   if (refresh) {
     const ok = await refresh()
     if (ok && signedIn()) return 'retry'
@@ -36,7 +44,7 @@ export async function recoverExpiredSession({ status, alreadyRetried, refresh, s
 }
 
 /** One response path for every console client. Pages do not handle a dead session themselves. */
-export function attachSessionRecovery(client, { refresh, signedIn, onSignIn, applyAuthorization, reportErrors = true }) {
+export function attachSessionRecovery(client, { refresh, signedIn, expired, onSignIn, applyAuthorization, reportErrors = true }) {
   client.interceptors.response.use(
     (response) => response,
     async (error) => {
@@ -46,6 +54,7 @@ export function attachSessionRecovery(client, { refresh, signedIn, onSignIn, app
         alreadyRetried: Boolean(original?._authRetried),
         refresh,
         signedIn,
+        expired,
       })
       if (!original || decision === 'stay') {
         if (reportErrors) reportPageError(noticeFromAxios(error))
@@ -56,10 +65,9 @@ export function attachSessionRecovery(client, { refresh, signedIn, onSignIn, app
         applyAuthorization(original)
         return client(original)
       }
-      if (reportErrors) {
-        reportPageError(noticeFromAxios(error))
-        onSignIn()
-      }
+      // Sign-in replaces the page, so the failed request is not reported on it.
+      reportPageError(null)
+      onSignIn()
       return Promise.reject(error)
     },
   )

@@ -18,6 +18,17 @@ test('AUTH-009: an expired staff or player token needs sign-in', () => {
   assert.ok(jwtExpiryMs(token(future)) > Date.now())
 })
 
+test('AUTH-009: a gateway failure after the token expired returns to sign-in, not an error', async () => {
+  const dead = { alreadyRetried: false, refresh: async () => false, signedIn: () => false, expired: () => true }
+  for (const status of [502, 503, 504, undefined]) {
+    assert.equal(await recoverExpiredSession({ ...dead, status }), 'sign-in', `status ${status}`)
+  }
+  assert.equal(await recoverExpiredSession({ ...dead, status: 500 }), 'stay', 'an API error is the API answering')
+  assert.equal(await recoverExpiredSession({ ...dead, status: 502, expired: () => false }), 'stay', 'a live token keeps the gateway error')
+  assert.equal(await recoverExpiredSession({ ...dead, status: 502, refresh: async () => true, signedIn: () => true }), 'retry')
+  assert.equal(await recoverExpiredSession({ ...dead, status: 502, alreadyRetried: true }), 'stay')
+})
+
 test('AUTH-009: a rejected session refreshes once, then returns to sign-in', async () => {
   assert.equal(await recoverExpiredSession({ status: 200, alreadyRetried: false, refresh: async () => false, signedIn: () => false }), 'stay')
   assert.equal(await recoverExpiredSession({ status: 401, alreadyRetried: true, refresh: async () => true, signedIn: () => true }), 'stay')
