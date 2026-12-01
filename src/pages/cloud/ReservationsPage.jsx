@@ -628,7 +628,7 @@ export default function ReservationsPage() {
               variant="outlined"
               size="small"
               data-testid={`slot-${machine.instanceId}-${index}`}
-              aria-label={`Book ${machine.displayName || machine.instanceId} at ${timeOfDay(column.startTime, timezone)}`}
+              aria-label={`Open, ${machine.displayName || machine.instanceId} at ${timeOfDay(column.startTime, timezone)}`}
               onClick={() => openBooking(machine.instanceId, index)}
               startIcon={<AddIcon sx={{ fontSize: '14px !important' }} />}
               sx={{
