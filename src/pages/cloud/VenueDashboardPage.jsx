@@ -15,6 +15,8 @@ import {
   Typography,
 } from '@mui/material'
 import PageScaffold from '../../components/shared/PageScaffold'
+import { useAuth } from '../../auth/useAuth'
+import { cloudCapabilities } from '../../auth/rolePermissions'
 import {
   getVenue,
   getVenueAvailability,
@@ -78,6 +80,9 @@ function activityChip(activity) {
 export default function VenueDashboardPage() {
   const venueCtx = useVenue()
   const venueId = venueCtx?.venueId || ''
+  const { user } = useAuth()
+  // The API takes machine commands and live detail from venue admins and above only.
+  const canControl = cloudCapabilities(user).venueAdmin
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [bookNote, setBookNote] = useState('')
@@ -317,39 +322,45 @@ export default function VenueDashboardPage() {
                           ))}
                         </Stack>
                       ) : null}
-                      <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-                        <Button
-                          variant="contained"
-                          color="error"
-                          disabled={!linkUp || stopping === card.instanceId}
-                          onClick={() => remoteStop(card.instanceId)}
-                          sx={{ minHeight: 44 }}
-                          data-testid={`venue-safety-stop-${card.instanceId}`}
-                        >
-                          {stopping === card.instanceId ? 'Sending stop' : 'Safety stop'}
-                        </Button>
-                        {live.safetyLatched ? (
+                      {canControl ? (
+                        <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
                           <Button
-                            variant="outlined"
-                            color="success"
-                            disabled={!linkUp || starting === card.instanceId}
-                            onClick={() => setStartConfirmId(card.instanceId)}
+                            variant="contained"
+                            color="error"
+                            disabled={!linkUp || stopping === card.instanceId}
+                            onClick={() => remoteStop(card.instanceId)}
                             sx={{ minHeight: 44 }}
-                            data-testid={`venue-safety-start-${card.instanceId}`}
+                            data-testid={`venue-safety-stop-${card.instanceId}`}
                           >
-                            {starting === card.instanceId ? 'Sending start' : 'Safety start'}
+                            {stopping === card.instanceId ? 'Sending stop' : 'Safety stop'}
                           </Button>
-                        ) : null}
-                        <Button variant="outlined" onClick={() => setSelectedId(card.instanceId)} sx={{ minHeight: 44 }} data-testid={`venue-open-machine-${card.instanceId}`}>
-                          Machine
-                        </Button>
-                      </Stack>
+                          {live.safetyLatched ? (
+                            <Button
+                              variant="outlined"
+                              color="success"
+                              disabled={!linkUp || starting === card.instanceId}
+                              onClick={() => setStartConfirmId(card.instanceId)}
+                              sx={{ minHeight: 44 }}
+                              data-testid={`venue-safety-start-${card.instanceId}`}
+                            >
+                              {starting === card.instanceId ? 'Sending start' : 'Safety start'}
+                            </Button>
+                          ) : null}
+                          <Button variant="outlined" onClick={() => setSelectedId(card.instanceId)} sx={{ minHeight: 44 }} data-testid={`venue-open-machine-${card.instanceId}`}>
+                            Machine
+                          </Button>
+                        </Stack>
+                      ) : (
+                        <Typography variant="body2" color="text.secondary" data-testid={`venue-stop-needs-admin-${card.instanceId}`}>
+                          Safety Stop from the console needs a venue admin. Use the machine&apos;s emergency stop.
+                        </Typography>
+                      )}
                     </Box>
                   )
                 })}
               </Box>
             )}
-            {selectedId && live?.machine ? (
+            {canControl && selectedId && live?.machine ? (
               <Stack spacing={1} data-testid="machine-detail" sx={{ p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
                 <Typography component="h3" variant="h6">{live.machine.displayName}</Typography>
                 <Typography variant="body2" color="text.secondary">

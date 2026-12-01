@@ -74,4 +74,14 @@ test.describe('FR-SW-UI-018 remote machine controls on the venue dashboard', () 
     await expect(page.getByTestId('venue-safety-stop-i1')).toBeEnabled();
     await expect(page.getByTestId('venue-safety-start-i1')).toHaveCount(0);
   });
+
+  test('an operator sees no machine commands, which the API would refuse', async ({ page }) => {
+    await mockConsoleApis(page, linkedFixture({ safetyLatched: true }));
+    await signInAs(page, 'operator');
+    await expect(page.getByTestId('venue-link-i1')).toContainText('Safety Stop');
+    await expect(page.getByTestId('venue-stop-needs-admin-i1')).toContainText('needs a venue admin');
+    await expect(page.getByTestId('venue-safety-stop-i1')).toHaveCount(0);
+    await expect(page.getByTestId('venue-safety-start-i1')).toHaveCount(0);
+    await expect(page.getByTestId('venue-open-machine-i1')).toHaveCount(0);
+  });
 });
