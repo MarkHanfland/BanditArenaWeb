@@ -399,6 +399,7 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
           linkUp: device.linkUp === true,
           treadmillState: device.treadmillState || null,
           safetyLatched: device.safetyLatched === true,
+          sessionActive: device.sessionActive === true,
         }));
       return json({ message: 'Venue details', venue: { ...venue, machines } });
     }
@@ -427,6 +428,7 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
           linkUp: device.linkUp === true,
           treadmillState: device.treadmillState || null,
           safetyLatched: device.safetyLatched === true,
+          sessionActive: device.sessionActive === true,
           services: device.services || [],
         },
         transitions: device.transitions || [],

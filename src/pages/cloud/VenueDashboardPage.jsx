@@ -74,7 +74,7 @@ function activityChip(activity) {
   if (activity === 'playing') return { label: 'Playing', color: 'success' }
   if (activity === 'checked-in') return { label: 'Checked in', color: 'info' }
   if (activity === 'booked' || activity === 'upcoming') return { label: 'Booked', color: 'primary' }
-  return { label: 'Open', color: 'default' }
+  return { label: 'Available', color: 'default' }
 }
 
 export default function VenueDashboardPage() {
@@ -298,7 +298,13 @@ export default function VenueDashboardPage() {
                         <Typography component="h3" variant="h6" sx={{ fontWeight: 700, lineHeight: 1.2 }}>
                           {card.displayName}
                         </Typography>
-                        <Chip size="small" label={live.safetyLatched ? 'Safety stop' : chip.label} color={live.safetyLatched ? 'error' : chip.color} />
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={live.safetyLatched ? 'Safety stop' : chip.label}
+                          color={live.safetyLatched ? 'error' : chip.color}
+                          data-testid={`venue-activity-${card.instanceId}`}
+                        />
                       </Stack>
                       <Typography variant="body1" sx={{ mb: 1 }}>{card.headline}</Typography>
                       <Stack spacing={0.5} sx={{ mb: 1.5 }}>
@@ -328,21 +334,24 @@ export default function VenueDashboardPage() {
                       ) : null}
                       {canStop ? (
                         <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
-                          <Button
-                            variant="contained"
-                            color="error"
-                            disabled={!linkUp || stopping === card.instanceId}
-                            onClick={() => remoteStop(card.instanceId)}
-                            sx={{ minHeight: 44 }}
-                            data-testid={`venue-safety-stop-${card.instanceId}`}
-                          >
-                            {stopping === card.instanceId ? 'Sending stop' : 'Safety stop'}
-                          </Button>
-                          {live.safetyLatched ? (
+                          {/* Like the machine's own Safety Stop: offered only while a session is running. */}
+                          {linkUp && live.sessionActive === true && !live.safetyLatched ? (
+                            <Button
+                              variant="contained"
+                              color="error"
+                              disabled={stopping === card.instanceId}
+                              onClick={() => remoteStop(card.instanceId)}
+                              sx={{ minHeight: 44 }}
+                              data-testid={`venue-safety-stop-${card.instanceId}`}
+                            >
+                              {stopping === card.instanceId ? 'Sending stop' : 'Safety stop'}
+                            </Button>
+                          ) : null}
+                          {linkUp && live.safetyLatched ? (
                             <Button
                               variant="outlined"
                               color="success"
-                              disabled={!linkUp || starting === card.instanceId}
+                              disabled={starting === card.instanceId}
                               onClick={() => setStartConfirmId(card.instanceId)}
                               sx={{ minHeight: 44 }}
                               data-testid={`venue-safety-start-${card.instanceId}`}

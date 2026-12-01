@@ -2,14 +2,15 @@ import { expect, test } from '@playwright/test';
 import { signInAs } from '../helpers/auth';
 import { createCloudFixture, mockConsoleApis } from '../helpers/mockApis';
 
-function linkedFixture({ safetyLatched = false } = {}) {
+function linkedFixture({ safetyLatched = false, sessionActive = false } = {}) {
   const fixture = createCloudFixture();
   Object.assign(fixture.instances[0], {
     linkUp: true,
     healthState: 'healthy',
     lastSeen: new Date().toISOString(),
-    treadmillState: safetyLatched ? 'SAFETY_STOP' : 'USER_STANDBY',
+    treadmillState: safetyLatched ? 'SAFETY_STOP' : (sessionActive ? 'OPERATING' : 'USER_STANDBY'),
     safetyLatched,
+    sessionActive,
     services: [
       { serviceName: 'CameraSimulator', running: false, enabled: true, failed: false, lifecycle: 'session', safetyCritical: false, restartCount: 0 },
       { serviceName: 'SafetyController', running: true, enabled: true, failed: false, lifecycle: 'core', safetyCritical: true, restartCount: 0 },
@@ -68,11 +69,17 @@ test.describe('FR-SW-UI-018 remote machine controls on the venue dashboard', () 
     expect(fixture.machineCommands).toEqual([expect.objectContaining({ instanceId: 'i1', type: 'safety-start' })]);
   });
 
-  test('a running machine does not offer Safety start', async ({ page }) => {
-    await mockConsoleApis(page, linkedFixture());
+  test('Safety stop is offered only while a session is running', async ({ page }) => {
+    const fixture = linkedFixture({ sessionActive: true });
+    await mockConsoleApis(page, fixture);
     await signInAs(page, 'venueAdmin');
     await expect(page.getByTestId('venue-safety-stop-i1')).toBeEnabled();
     await expect(page.getByTestId('venue-safety-start-i1')).toHaveCount(0);
+    await expect(page.getByTestId('venue-activity-i1')).not.toContainText('Open');
+
+    Object.assign(fixture.instances[0], { sessionActive: false, treadmillState: 'USER_STANDBY' });
+    await page.getByTestId('venue-dashboard-refresh').click();
+    await expect(page.getByTestId('venue-safety-stop-i1')).toHaveCount(0);
   });
 
   test('Front Desk can stop and release a machine but gets no service controls', async ({ page }) => {
@@ -81,7 +88,7 @@ test.describe('FR-SW-UI-018 remote machine controls on the venue dashboard', () 
     await signInAs(page, 'frontDesk');
     await page.getByTestId('menu-venue').click();
     await expect(page.getByTestId('venue-link-i1')).toContainText('Safety Stop');
-    await expect(page.getByTestId('venue-safety-stop-i1')).toBeEnabled();
+    await expect(page.getByTestId('venue-safety-stop-i1')).toHaveCount(0);
     await expect(page.getByTestId('venue-open-machine-i1')).toHaveCount(0);
     await expect(page.getByTestId('venue-open-machines')).toHaveCount(0);
     await page.getByTestId('venue-safety-start-i1').click();
