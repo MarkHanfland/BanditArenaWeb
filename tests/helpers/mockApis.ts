@@ -231,6 +231,8 @@ export function createCloudFixture() {
     opsIncidents: [] as Array<Record<string, unknown>>,
     denyFleetAnalytics: true,
     onboardingComplete: false,
+    // A test reshapes the venue's day grid; it gets the default grid and returns the one to serve.
+    availability: null as null | ((grid: Record<string, any>) => Record<string, any>),
   };
 }
 
@@ -1386,7 +1388,7 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
       start.setSeconds(0, 0);
       start.setMinutes(start.getMinutes() < 30 ? 0 : 30);
       const slot = (minutes) => new Date(start.getTime() + minutes * 60 * 1000).toISOString();
-      return json({
+      const grid = {
         venueId: decodeURIComponent(availability[1]),
         timezone: 'UTC',
         open: slot(0),
@@ -1405,7 +1407,8 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
           userId: 'user-demo-001',
         }],
         slots: [],
-      });
+      };
+      return json(fixture.availability ? fixture.availability(grid) : grid);
     }
     if (path === '/fleet/release-health' && method === 'GET') {
       return json({

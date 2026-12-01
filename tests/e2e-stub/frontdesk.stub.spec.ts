@@ -67,6 +67,8 @@ test('FR-SW-UI-018: scanning a Player\'s pass checks them in and says what is st
 test('FR-SW-UI-018: a code the cloud does not know is refused with a reason and changes nothing', async ({ page }) => {
   await openDay(page, '2099-09-02');
   await page.getByTestId('check-in-code').fill('not-a-real-pass');
+  await expect(page.getByTestId('check-in-submit')).toBeDisabled(); // not shaped like a pass, so never sent
+  await page.getByTestId('check-in-code').fill(`bandit-pass:${'A'.repeat(43)}`);
   await page.getByTestId('check-in-submit').click();
   await expect(page.getByTestId('check-in-result')).toContainText('not recognized');
   await expect(page.getByTestId(status(DATA.full, 2))).toHaveText('Booked');

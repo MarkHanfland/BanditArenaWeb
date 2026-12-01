@@ -1,0 +1,122 @@
+import { expect, test } from '@playwright/test';
+import { signInAs } from '../helpers/auth';
+import { createCloudFixture, mockConsoleApis } from '../helpers/mockApis';
+
+/**
+ * FR-SW-UI-018 Reservations schedule: machine status beside each row, turnover buffers, spanning
+ * bookings, a Current Time line, quick booking from an open half hour, and a pass check that only
+ * sends a well-formed code.
+ */
+const HALF = 30 * 60 * 1000;
+
+function scheduleFixture() {
+  const fixture = createCloudFixture();
+  fixture.availability = (grid) => {
+    const open = Date.parse(grid.open);
+    const at = (minutes: number) => new Date(open + minutes * 60 * 1000).toISOString();
+    return {
+      ...grid,
+      close: at(240),
+      turnoverMinutes: 10,
+      machines: [
+        { instanceId: 'instance-1', displayName: 'Tread 1', link: { linkUp: true, lastSeen: new Date().toISOString() }, blocks: [] },
+        { instanceId: 'instance-2', displayName: 'Tread 2', link: { linkUp: false, lastSeen: null }, blocks: [] },
+        {
+          instanceId: 'instance-3',
+          displayName: 'Tread 3',
+          link: { linkUp: true, lastSeen: new Date().toISOString() },
+          blocks: [{ type: 'maintenance', startTime: at(120), endTime: at(180), reason: 'Belt swap' }],
+        },
+      ],
+      reservations: [
+        {
+          slotId: 'slot-playing', resourceId: 'instance-1', startTime: at(0), endTime: at(60), status: 'checked_in',
+          userId: 'user-demo-001', sessionStatus: 'active', payment: { status: 'recorded', gross: 30, collectedNow: 30 },
+        },
+        { slotId: 'slot-stranded', resourceId: 'instance-2', startTime: at(90), endTime: at(150), status: 'booked', userId: 'user-demo-001' },
+      ],
+    };
+  };
+  return fixture;
+}
+
+test('the schedule shows machine status, buffers, spanning bookings, and the current time', async ({ page }) => {
+  await mockConsoleApis(page, scheduleFixture());
+  await signInAs(page, 'frontDesk');
+  await expect(page.getByTestId('reservation-grid')).toBeVisible();
+
+  await expect(page.getByTestId('reservation-legend')).toContainText('Buffer/Sanitize');
+  await expect(page.getByTestId('reservation-legend')).toContainText('Machine Offline / Maintenance');
+  await expect(page.getByTestId('reservation-timezone')).toContainText('Venue time (UTC) [UTC]');
+  await expect(page.getByTestId('reservation-now-line')).toBeVisible();
+  await expect(page.getByTestId('reservation-machine-dot-instance-1')).toHaveAttribute('data-tone', 'online');
+  await expect(page.getByTestId('reservation-machine-status-instance-2')).toHaveText('Offline — Link down. Remote stop unavailable.');
+
+  // One block spans the hour, with the Player, the session state, and the payment.
+  const playing = page.getByTestId('slot-instance-1-0');
+  await expect(playing).toHaveAttribute('data-state', 'playing');
+  await expect(page.getByTestId('slot-status-instance-1-0')).toHaveText('Playing');
+  await expect(playing).toContainText('Paid');
+  expect((await playing.boundingBox())!.width).toBeGreaterThan(140);
+  // The 10-minute turnover follows it, so the next half hour is not offered.
+  await expect(page.getByTestId('reservation-buffer-instance-1-2')).toHaveAttribute('title', /^10 min buffer/);
+  await expect(page.getByTestId('slot-instance-1-2')).toHaveCount(0);
+  await expect(page.getByTestId('slot-instance-1-3')).toContainText('Open');
+
+  // An offline machine offers nothing today, and its coming booking is flagged to move.
+  await expect(page.getByTestId('reservation-offline-instance-2')).toBeVisible();
+  await expect(page.locator('[data-testid^="slot-instance-2-"][aria-label]')).toHaveCount(0);
+  await expect(page.getByTestId('reservation-reassign-slot-stranded')).toBeVisible();
+  await page.getByTestId('reservation-reassign-slot-stranded').click();
+  await expect(page.getByTestId('reservation-detail-reassign')).toContainText('Tread 2 cannot run this session');
+  await page.getByRole('button', { name: 'Close' }).click();
+
+  // Maintenance holds its time on an otherwise healthy machine.
+  await expect(page.getByTestId('reservation-block-instance-3-4')).toContainText('Maintenance • Belt swap');
+  await expect(page.getByTestId('slot-instance-3-4')).toHaveCount(0);
+  await expect(page.getByTestId('slot-instance-3-1')).toContainText('Open');
+});
+
+test('an open half hour opens the booking drawer for that machine and time', async ({ page }) => {
+  await mockConsoleApis(page, scheduleFixture());
+  const booked: Array<Record<string, string>> = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/reservations')) booked.push(request.postDataJSON());
+  });
+  await signInAs(page, 'frontDesk');
+  await page.getByTestId('slot-instance-1-3').click();
+  await expect(page.getByTestId('reservation-book-drawer')).toBeVisible();
+  await expect(page.getByTestId('reservation-book-summary')).toContainText('Tread 1 at');
+  await page.getByRole('combobox', { name: 'Length' }).click();
+  await page.getByRole('option', { name: '1 hr' }).click();
+  await page.getByTestId('reservation-book-confirm').click();
+  await expect(page.getByTestId('reservations-message')).toContainText('Reservation booked');
+  expect(booked).toHaveLength(1);
+  expect(booked[0].resourceId).toBe('instance-1');
+  expect(Date.parse(booked[0].endTime) - Date.parse(booked[0].startTime)).toBe(2 * HALF);
+});
+
+test('Check In waits for a well-formed pass code, and the day steps without the calendar', async ({ page }) => {
+  await mockConsoleApis(page, scheduleFixture());
+  await signInAs(page, 'frontDesk');
+  await expect(page.getByTestId('reservation-grid')).toBeVisible();
+
+  await expect(page.getByTestId('check-in-submit')).toBeDisabled();
+  await page.getByTestId('check-in-code').fill('12345');
+  await expect(page.getByTestId('check-in-submit')).toBeDisabled();
+  await page.getByTestId('check-in-code').fill(`bandit-pass:${'Q'.repeat(43)}`);
+  await expect(page.getByTestId('check-in-submit')).toBeEnabled();
+
+  const date = page.getByTestId('reservation-date');
+  const today = await date.inputValue();
+  await expect(page.getByTestId('reservation-today')).toBeDisabled();
+  await page.getByTestId('reservation-next').click();
+  await expect(date).not.toHaveValue(today);
+  await expect(page.getByTestId('reservation-now-line')).toHaveCount(0);
+  await page.getByTestId('reservation-previous').click();
+  await expect(date).toHaveValue(today);
+  await page.getByTestId('reservation-next').click();
+  await page.getByTestId('reservation-today').click();
+  await expect(date).toHaveValue(today);
+  await expect(page.getByTestId('reservation-now-line')).toBeVisible();
+});

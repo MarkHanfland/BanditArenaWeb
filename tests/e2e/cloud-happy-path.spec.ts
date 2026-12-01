@@ -188,7 +188,6 @@ test('reservation grid books an open slot and cancels a booked one', async ({ pa
 
   // Tread 2, second half hour is open in the mock grid.
   await page.getByTestId('slot-instance-2-1').click();
-  await page.getByTestId('reservation-book-open').click();
   await page.getByTestId('reservation-book-confirm').click();
   await expect(page.getByTestId('reservations-message')).toContainText('Reservation booked');
 

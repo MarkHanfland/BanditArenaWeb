@@ -25,14 +25,15 @@ test('the grid shows the booked Player on the right machine and time', async ({ 
   await openDay(page, '2099-09-02');
   await expect(page.getByTestId('reservation-timezone')).toContainText('America/Chicago');
   await expect(page.getByTestId(cell(DATA.full, 2))).toContainText('Adult Player');
-  await expect(page.getByTestId(cell(DATA.full, 3))).toContainText('Open');
+  // The venue's turnover after the 10:00 booking holds 10:30, so the next open time is 11:00.
+  await expect(page.getByTestId(`reservation-buffer-${DATA.full}-3`)).toBeVisible();
+  await expect(page.getByTestId(cell(DATA.full, 4))).toContainText('Open');
   await expect(page.getByTestId(cell(DATA.basic, 2))).toContainText('Open');
 });
 
 test('booking an open time stores the reservation for that Player', async ({ page }) => {
   await openDay(page, '2099-09-03');
   await page.getByTestId(cell(DATA.basic, 4)).click();
-  await page.getByTestId('reservation-book-open').click();
   await page.getByTestId('reservation-book-confirm').click();
   await expect(page.getByTestId('reservations-message')).toContainText('Reservation booked');
   await expect(page.getByTestId(cell(DATA.basic, 4))).toContainText('Adult Player');
@@ -47,7 +48,6 @@ test('a Player who is already booked at that time is refused, and nothing is sto
   // The adult is booked on the full treadmill at 10:00 on the 2nd. Another treadmill at that time is refused.
   await openDay(page, '2099-09-02');
   await page.getByTestId(cell(DATA.basic, 2)).click();
-  await page.getByTestId('reservation-book-open').click();
   await page.getByTestId('reservation-book-confirm').click();
   await expect(page.getByTestId('reservations-message')).toContainText('already has a reservation at this time');
   await expect(page.getByTestId(cell(DATA.basic, 2))).toContainText('Open');
@@ -58,7 +58,6 @@ test('a Player who is already booked at that time is refused, and nothing is sto
 test('only active Players can be booked from the grid', async ({ page }) => {
   await openDay(page, '2099-09-03');
   await page.getByTestId(cell(DATA.basic, 4)).click();
-  await page.getByTestId('reservation-book-open').click();
   await page.getByRole('combobox', { name: 'Player' }).click();
   const options = page.getByRole('option');
   await expect(options.filter({ hasText: 'Adult Player' })).toHaveCount(1);
