@@ -124,8 +124,8 @@ export default function VenueDashboardPage() {
     const [availability, people, played, reports] = await Promise.all([
       getVenueAvailability(venueId, date),
       listUsers(),
-      listSessions({ venueId, limit: 100 }),
-      listIncidents({ venueId }),
+      canControl ? listSessions({ venueId, limit: 100 }) : Promise.resolve({ data: null }),
+      canControl ? listIncidents({ venueId }) : Promise.resolve({ data: null }),
     ])
     const users = people.data?.users || []
     const machines = venue.machines || availability.data?.machines || []
@@ -144,7 +144,7 @@ export default function VenueDashboardPage() {
     setBookNote(availability.error ? "Today's book could not be loaded. The machines are still listed." : '')
     setError('')
     setLoading(false)
-  }, [venueCtx, venueId])
+  }, [canControl, venueCtx, venueId])
 
   useEffect(() => {
     load()

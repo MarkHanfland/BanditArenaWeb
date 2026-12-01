@@ -84,6 +84,7 @@ export {
   listReservations,
   bookReservation,
   getVenueAvailability,
+  listVenueMediaLibrary,
   listPlayGroups,
   bookPlayGroup,
   createGroupInvitation,

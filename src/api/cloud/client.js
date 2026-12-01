@@ -624,6 +624,11 @@ export async function getVenueAvailability(venueId, date) {
 
 }
 
+/** Titles in this venue's library. Front Desk reads this; the tenant media list needs a venue admin. */
+export async function listVenueMediaLibrary(venueId) {
+  return request(() => cloudApi.get(`/venues/${encodeURIComponent(venueId)}/media-library`))
+}
+
 
 
 export async function listPlayGroups() {

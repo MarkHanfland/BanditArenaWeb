@@ -24,8 +24,11 @@ import {
   listPlayGroups,
   listSessions,
   listUsers,
+  listVenueMediaLibrary,
   redeemSessionPass,
 } from '../../api/cloud'
+import { useAuth } from '../../auth/useAuth'
+import { cloudCapabilities } from '../../auth/rolePermissions'
 import { useVenue } from '../../session/VenueContext'
 import { nextOpenSlot, playerStatus } from './frontDesk'
 import PassScanDialog from './PassScanDialog'
@@ -96,6 +99,9 @@ function todayKey() {
 export default function ReservationsPage() {
   const venueCtx = useVenue()
   const venueId = venueCtx?.venueId || ''
+  const { user } = useAuth()
+  // Session records and the tenant media list need a venue admin; Front Desk works from the venue's own data.
+  const venueAdmin = cloudCapabilities(user).venueAdmin
   const [date, setDate] = useState(todayKey)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -133,8 +139,8 @@ export default function ReservationsPage() {
       getVenueAvailability(venueId, date),
       listUsers(),
       listPlayGroups(),
-      listMedia(),
-      listSessions({ venueId, limit: 200 }),
+      venueAdmin ? listMedia() : listVenueMediaLibrary(venueId),
+      venueAdmin ? listSessions({ venueId, limit: 200 }) : Promise.resolve({ data: null }),
     ])
     setSessions(played.data?.sessions || [])
     if (availability.error) {
@@ -149,9 +155,9 @@ export default function ReservationsPage() {
     setPlayerId((current) => current || active[0]?.userId || '')
     const bookable = (playGroups.data?.groups || []).filter((group) => (group.memberUserIds || []).length >= 2)
     setGroups(bookable)
-    setMediaChoices(titles.data?.media || [])
+    setMediaChoices(titles.data?.media || (titles.data?.titles || []).filter((title) => title.enabled))
     setLoading(false)
-  }, [date, venueCtx?.ready, venueId])
+  }, [date, venueAdmin, venueCtx?.ready, venueId])
 
   useEffect(() => {
     load()

@@ -31,6 +31,8 @@ import {
   listVenues,
   updateEnrollmentState,
 } from '../../api/cloud'
+import { useAuth } from '../../auth/useAuth'
+import { cloudCapabilities } from '../../auth/rolePermissions'
 import { isCloudDeployment } from '../../config/runtime'
 import { SESSION_PHASE, usePlayerSession } from '../../session/PlayerSessionContext'
 import { requestSessionHistoryForUser } from '../../nav/sessionHistoryNav'
@@ -59,6 +61,9 @@ function enrollmentChipColor(state) {
 }
 
 export default function UsersPage() {
+  const { user: signedIn } = useAuth()
+  // Session history and enrollment changes need a venue admin; Front Desk enrolls and checks in.
+  const venueAdmin = cloudCapabilities(signedIn).venueAdmin
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [operator, setOperator] = useState(null)
@@ -114,6 +119,7 @@ export default function UsersPage() {
       return
     }
     setSelectedUser(data?.user)
+    if (!venueAdmin) return
     const sessionsRes = await listUserSessions(userId)
     setSessions(sessionsRes.data?.sessions || [])
   }
@@ -253,14 +259,16 @@ export default function UsersPage() {
                   </TableCell>
                   <TableCell align="right">
                     <Button size="small" onClick={() => openUserDetail(user.userId)} data-testid={`user-details-${user.userId}`}>User Details</Button>
-                    <Button
-                      size="small"
-                      onClick={() => requestSessionHistoryForUser(user.userId)}
-                      data-testid={`session-history-${user.userId}`}
-                    >
-                      Session history
-                    </Button>
-                    {(ENROLLMENT_ACTIONS[user.enrollmentState] || []).map((action) => (
+                    {venueAdmin ? (
+                      <Button
+                        size="small"
+                        onClick={() => requestSessionHistoryForUser(user.userId)}
+                        data-testid={`session-history-${user.userId}`}
+                      >
+                        Session history
+                      </Button>
+                    ) : null}
+                    {(venueAdmin ? ENROLLMENT_ACTIONS[user.enrollmentState] || [] : []).map((action) => (
                       <Button
                         key={action.next}
                         size="small"
@@ -304,24 +312,29 @@ export default function UsersPage() {
             <Typography variant="body2">
               Safety: {selectedUser?.safetyProfile?.heightCm} cm, {selectedUser?.safetyProfile?.weightKg} kg
             </Typography>
-            <Typography variant="subtitle2" sx={{ pt: 1 }}>Session history ({sessions.length})</Typography>
-            {sessions.map((s) => (
-              <Typography key={s.sessionId} variant="body2" color="text.secondary">
-                {s.sessionId} · {s.status} · {s.duration || 0}s
-              </Typography>
-            ))}
-            <Button
-              size="small"
-              sx={{ alignSelf: 'flex-start' }}
-              onClick={() => {
-                const userId = selectedUser?.userId
-                setSelectedUser(null)
-                requestSessionHistoryForUser(userId)
-              }}
-              data-testid="user-detail-open-session-history"
-            >
-              Open Session History
-            </Button>          </Stack>
+            {venueAdmin ? (
+              <>
+                <Typography variant="subtitle2" sx={{ pt: 1 }}>Session history ({sessions.length})</Typography>
+                {sessions.map((s) => (
+                  <Typography key={s.sessionId} variant="body2" color="text.secondary">
+                    {s.sessionId} · {s.status} · {s.duration || 0}s
+                  </Typography>
+                ))}
+                <Button
+                  size="small"
+                  sx={{ alignSelf: 'flex-start' }}
+                  onClick={() => {
+                    const userId = selectedUser?.userId
+                    setSelectedUser(null)
+                    requestSessionHistoryForUser(userId)
+                  }}
+                  data-testid="user-detail-open-session-history"
+                >
+                  Open Session History
+                </Button>
+              </>
+            ) : null}
+          </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setSelectedUser(null)}>Close</Button>
