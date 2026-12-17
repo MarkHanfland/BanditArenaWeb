@@ -25,22 +25,21 @@ test('enrollment happy path: list users and add user', async ({ page }) => {
 
 test('enrollment activate then start session for a pending user', async ({ page }) => {
   const fixture = createCloudFixture();
+  // Start Session is offered only to a player with a booking waiting.
+  fixture.reservations.push({ ...fixture.reservations[0], slotId: 'slot-jordan', userId: 'user-demo-002' });
   await mockConsoleApis(page, fixture);
   await signInAsVenueAdmin(page);
-
-  // Wait for device ping + media auto-select before Users page startSession.
-  await expect(page.getByTestId('header-media-select')).toHaveValue(/Alpine Trail/);
 
   await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByText('Jordan Pending')).toBeVisible();
   await page.getByTestId('activate-user-demo-002').click();
   await expect(page.getByTestId('enrollment-message')).toContainText('Jordan Pending is now active');
 
+  const started = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/session/start'));
   await page.getByTestId('start-session-user-demo-002').click();
+  expect((await started).postDataJSON()).toMatchObject({ userId: 'user-demo-002', mediaId: 'm1' });
   // Start Session navigates to Dashboard (FR-SW-UI-001).
   await expect(page.getByTestId('menu-venue')).toHaveClass(/Mui-selected/);
-  await expect(page.getByTestId('header-session-end')).toBeVisible();
-  await expect(page.getByTestId('header-player-select')).toHaveValue(/Jordan Pending/);
 });
 
 test('enrollment suspend blocks a later cloud session start', async ({ page }) => {
@@ -58,14 +57,12 @@ test('session start on the device console starts the local session for an active
   await mockConsoleApis(page);
   await signInAsVenueAdmin(page);
 
-  await expect(page.getByTestId('header-media-select')).toHaveValue(/Alpine Trail/);
-
   await openMenuItem(page, 'venue', 'menu-users');
   await expect(page.getByText('Alex Runner')).toBeVisible();
+  const started = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/session/start'));
   await page.getByTestId('start-session-user-demo-001').click();
+  expect((await started).postDataJSON()).toMatchObject({ userId: 'user-demo-001', mediaId: 'm1' });
   await expect(page.getByTestId('menu-venue')).toHaveClass(/Mui-selected/);
-  await expect(page.getByTestId('header-session-end')).toBeVisible();
-  await expect(page.getByTestId('header-player-select')).toHaveValue(/Alex Runner/);
 });
 
 test('SW-090: enrollment details shows safety profile when exposed', async ({ page }) => {
@@ -91,23 +88,23 @@ test('session start is blocked by the license gate for a non-active user', async
 
 test('content publish flow adds a VR title', async ({ page }) => {
   await mockCloudApi(page);
-  await signInAsVenueAdmin(page);
+  await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'venue', 'menu-media');
-  await expect(page.getByRole('heading', { name: 'Media' })).toBeVisible();
+  await openMenuItem(page, 'organization', 'menu-media-catalog');
+  await expect(page.getByRole('heading', { name: 'Media Catalog' })).toBeVisible();
   await page.getByTestId('create-media').click();
   await page.getByLabel('Name').fill('Desert Dash');
   await page.getByLabel('Description').fill('A demo VR trail');
-  await page.getByRole('button', { name: 'Create' }).click();
+  await page.getByTestId('media-editor-save').click();
   await expect(page.getByText('Created Desert Dash')).toBeVisible();
 });
 
 test('media royalties tab shows play-time report', async ({ page }) => {
   await mockCloudApi(page);
-  await signInAsVenueAdmin(page);
+  await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'venue', 'menu-media');
-  await page.getByTestId('media-tab-royalties').click();
+  await openMenuItem(page, 'organization', 'menu-billing');
+  await page.getByTestId('commerce-tab-royalties').click();
   await expect(page.getByTestId('media-royalties-table')).toBeVisible();
   await expect(page.getByText('Alpine Trail')).toBeVisible();
   await expect(page.getByTestId('media-royalties-total')).toContainText('$2.50');
@@ -118,10 +115,12 @@ test('SW-089: media cover upload uses asset-upload-token and objectKey PATCH onl
 }) => {
   const fixture = createCloudFixture();
   await mockCloudApi(page, fixture);
-  await signInAsVenueAdmin(page);
+  await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'venue', 'menu-media');
-  await expect(page.getByRole('heading', { name: 'Media' })).toBeVisible();
+  await openMenuItem(page, 'organization', 'menu-media-catalog');
+  await expect(page.getByRole('heading', { name: 'Media Catalog' })).toBeVisible();
+  // A Bandit title has no owner organization, so it is edited from the storefront tab.
+  await page.getByTestId('media-tab-licenses').click();
   await page.getByTestId('edit-media-m1').click();
 
   const coverPath = path.join(__dirname, '../fixtures/cover-sw089.png');
@@ -142,7 +141,7 @@ test('SW-089: media cover upload uses asset-upload-token and objectKey PATCH onl
   expect(String(m1?.image || '')).toContain('signed.mock.local');
   expect(String(m1?.image || '')).not.toMatch(/^data:/);
 
-  await expect(page.locator('img[alt="Preview"]')).toHaveAttribute(
+  await expect(page.locator('img[alt="Cover preview"]')).toHaveAttribute(
     'src',
     /signed\.mock\.local|blob:/,
   );
@@ -186,15 +185,21 @@ test('reservation grid books an open slot and cancels a booked one', async ({ pa
   await expect(page.getByRole('heading', { name: 'Reservations' })).toBeVisible();
   await expect(page.getByTestId('reservation-grid')).toBeVisible();
 
-  // Tread 2, second half hour is open in the mock grid.
-  await page.getByTestId('slot-instance-2-1').click();
+  // Tread 2 is open in the mock grid. A booking needs a player.
+  await page.getByTestId('reservation-open-instance-2').click();
+  await expect(page.getByTestId('reservation-book-confirm')).toBeDisabled();
+  await page.getByLabel('Player', { exact: true }).fill('Alex');
+  await page.getByTestId('reservation-player').getByRole('button', { name: /Alex Runner/ }).click();
   await page.getByTestId('reservation-book-confirm').click();
   await expect(page.getByTestId('reservations-message')).toContainText('Reservation booked');
+  await page.getByRole('button', { name: 'OK', exact: true }).click();
 
   // Tread 1, first half hour holds the mock reservation.
   await page.getByTestId('slot-instance-1-0').click();
   await expect(page.getByTestId('reservation-detail')).toBeVisible();
+  await expect(page.getByTestId('reservation-detail-card')).toBeVisible();
   await page.getByTestId('reservation-cancel').click();
+  await page.getByTestId('reservation-cancel-confirm-btn').click();
   await expect(page.getByTestId('reservations-message')).toContainText('Reservation cancelled');
 });
 
@@ -202,12 +207,12 @@ test('staff assign role records a venue operator', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'venue', 'menu-staff');
-  await expect(page.getByRole('heading', { name: 'Staff' })).toBeVisible();
+  await openMenuItem(page, 'organization', 'menu-staff');
+  await expect(page.getByRole('heading', { name: 'Staff & roles' })).toBeVisible();
   await page.getByTestId('staff-principal').fill('op@example.com');
   await page.getByTestId('staff-assign').click();
-  await expect(page.getByTestId('staff-message')).toContainText('Assigned bandit-operator to op@example.com');
-  await expect(page.getByRole('cell', { name: 'op@example.com' })).toBeVisible();
+  await expect(page.getByTestId('staff-message')).toContainText('Invitation sent to op@example.com');
+  await expect(page.getByRole('cell', { name: 'op@example.com', exact: true })).toBeVisible();
 });
 
 test('billing issue and revoke license', async ({ page }) => {
@@ -233,6 +238,7 @@ test('commerce offerings BOM and revenue tabs', async ({ page }) => {
   await signInAsCloudAdmin(page);
 
   await openMenuItem(page, 'organization', 'menu-billing');
+  await page.getByTestId('commerce-tab-offerings').click();
   await expect(page.getByTestId('commerce-offerings-table')).toBeVisible();
   await expect(page.getByText('BA-CORE-BUNDLE')).toBeVisible();
   await expect(page.getByText('BA-PRO-BUNDLE')).toBeVisible();
@@ -251,6 +257,7 @@ test('commerce spare order submits for a device', async ({ page }) => {
   await signInAsCloudAdmin(page);
 
   await openMenuItem(page, 'organization', 'menu-billing');
+  await page.getByTestId('commerce-tab-offerings').click();
   await page.getByTestId('commerce-create-order').click();
   // Default SKU is BA-SPARE-MEMBRANE; MUI Select puts data-testid on the hidden native input.
   await expect(page.getByTestId('order-sku')).toHaveValue('BA-SPARE-MEMBRANE');
@@ -297,7 +304,7 @@ test('analytics page shows summary cards', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsFleetAdmin(page);
 
-  await openMenuItem(page, 'analytics', 'menu-usage');
+  await openMenuItem(page, 'organization', 'menu-usage');
   await expect(page.getByRole('heading', { name: 'Analytics', exact: true })).toBeVisible();
   await expect(page.getByText('Sessions (7d)')).toBeVisible();
   await expect(page.getByTestId('analytics-sessions')).toHaveText('5');
@@ -314,7 +321,7 @@ test('SW-060: fleet admin sees live fleet analytics', async ({ page }) => {
   await mockCloudApi(page, fixture);
   await signInAsFleetAdmin(page);
 
-  await openMenuItem(page, 'analytics', 'menu-usage');
+  await openMenuItem(page, 'organization', 'menu-usage');
   await expect(page.getByTestId('analytics-fleet-live')).toBeVisible();
   await expect(page.getByTestId('analytics-fleet-venue-venue-demo-001')).toBeVisible();
 });
@@ -324,7 +331,7 @@ test('SW-090: fleet admin acknowledges an analytics alert', async ({ page }) => 
   await mockCloudApi(page, fixture);
   await signInAsFleetAdmin(page);
 
-  await openMenuItem(page, 'analytics', 'menu-usage');
+  await openMenuItem(page, 'organization', 'menu-usage');
   await expect(page.getByTestId('analytics-alert-alert-001')).toBeVisible();
   await expect(page.getByText('Device i1 is offline')).toBeVisible();
   await expect(page.getByTestId('analytics-notifications')).toHaveCount(0);
@@ -340,7 +347,7 @@ test('SW-090: cloud admin sends notifications and sees history', async ({ page }
   await mockCloudApi(page, fixture);
   await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'analytics', 'menu-usage');
+  await openMenuItem(page, 'organization', 'menu-usage');
   await expect(page.getByTestId('analytics-alerts')).toHaveCount(0);
 
   await page.getByTestId('send-session-reminder').click();

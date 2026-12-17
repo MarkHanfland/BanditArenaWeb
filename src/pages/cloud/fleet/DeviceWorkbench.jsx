@@ -41,10 +41,11 @@ import EmergencyPatchDialog from './EmergencyPatchDialog'
 
 function inferProductId(device) {
   const value = String(device?.productId || device?.banditProductId || device?.model || '')
+  if (value === 'product-demo-treadmill' || value === 'BanditArena-Alpha') return 'bandit-arena-core'
   if (value.startsWith('bandit-arena-') || value.startsWith('product-')) return value
   if (/pro/i.test(value)) return 'bandit-arena-pro'
   if (/core/i.test(value)) return 'bandit-arena-core'
-  return 'product-demo-treadmill'
+  return 'bandit-arena-core'
 }
 
 const TAB_IDS = [
@@ -282,7 +283,7 @@ export default function DeviceWorkbench({
             />
             <Metric label="Utilization 30d" value={`${fin.utilizationPct ?? '—'}%`} />
           </Stack>
-          <MachineGlbViewer src={modelGlbUrl} label={device.model || device.instanceId} />
+          <MachineGlbViewer src={modelGlbUrl} label={device.model === 'BanditArena-Alpha' ? 'BanditArena-Core' : (device.model || device.instanceId)} />
           <Alert severity="info" variant="outlined">
             Geolocation uses the venue registry pin today. Heartbeat can later attach{' '}
             <code>lastKnownLocation</code> from GNSS or Wi‑Fi without changing this workbench.

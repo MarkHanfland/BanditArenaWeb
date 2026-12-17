@@ -13,15 +13,18 @@ import {
   isMenuItemImplemented,
 } from './consoleMenu.js'
 
-test('three pillars: This venue, Fleet & field, Organization', () => {
+test('three pillars: This venue, Fleet & field, Admin Center', () => {
   const venue = MENU_PILLARS.find((p) => p.id === MENU_GROUP.VENUE)
   const fleet = MENU_PILLARS.find((p) => p.id === MENU_GROUP.FLEET)
   const org = MENU_PILLARS.find((p) => p.id === MENU_GROUP.ORGANIZATION)
+  assert.equal(org.label, 'Admin Center')
   assert.ok(venue.itemIds.includes('venue'))
   assert.ok(venue.itemIds.includes('reservations'))
   assert.ok(fleet.itemIds.includes('fleet'))
   assert.ok(fleet.itemIds.includes('diagnostics'))
   assert.deepEqual(org.itemIds, [
+    'media-catalog',
+    'staff',
     'onboarding',
     'billing',
     'accounts',
@@ -34,6 +37,7 @@ test('three pillars: This venue, Fleet & field, Organization', () => {
     'integrations',
     'branding',
     'service-logs',
+    'venue-simulator',
     'audit',
   ])
   assert.equal(MENU_LEAF_CATALOG.find((l) => l.id === 'onboarding')?.groupId, MENU_GROUP.ORGANIZATION)
@@ -44,13 +48,15 @@ test('initialExpandedGroupIds opens This venue', () => {
   assert.deepEqual([...initialExpandedGroupIds()], [MENU_GROUP.VENUE])
 })
 
-test('buildMenuGroups includes Organization when items provided', () => {
+test('buildMenuGroups includes Admin Center when items provided', () => {
   const itemsById = Object.fromEntries(
     MENU_LEAF_CATALOG.map((leaf) => [leaf.id, { id: leaf.id, implemented: leaf.implemented }]),
   )
   const groups = buildMenuGroups(itemsById)
-  assert.ok(groups.some((g) => g.id === MENU_GROUP.ORGANIZATION))
-  assert.equal(groups.find((g) => g.id === MENU_GROUP.ORGANIZATION).items.length, 13)
+  const admin = groups.find((g) => g.id === MENU_GROUP.ORGANIZATION)
+  assert.equal(admin.label, 'Admin Center')
+  assert.equal(admin.items[0].id, 'media-catalog')
+  assert.equal(admin.items.length, 16)
 })
 
 test('firstCloudLanding skips unimplemented leaves', () => {

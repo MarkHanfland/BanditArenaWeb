@@ -18,20 +18,69 @@ test('AUTH-009: an expired staff or player token needs sign-in', () => {
   assert.ok(jwtExpiryMs(token(future)) > Date.now())
 })
 
-test('AUTH-009: a gateway failure after the token expired returns to sign-in, not an error', async () => {
-  const dead = { alreadyRetried: false, refresh: async () => false, signedIn: () => false, expired: () => true }
-  for (const status of [502, 503, 504, undefined]) {
-    assert.equal(await recoverExpiredSession({ ...dead, status }), 'sign-in', `status ${status}`)
+test('AUTH-009: gateway failures with a live token stay signed in (API outage ≠ logout)', async () => {
+  const live = {
+    alreadyRetried: false,
+    refresh: async () => {
+      throw new Error('refresh must not run for a live-token gateway blip')
+    },
+    signedIn: () => true,
+    expired: () => false,
   }
-  assert.equal(await recoverExpiredSession({ ...dead, status: 500 }), 'stay', 'an API error is the API answering')
-  assert.equal(await recoverExpiredSession({ ...dead, status: 502, expired: () => false }), 'stay', 'a live token keeps the gateway error')
-  assert.equal(await recoverExpiredSession({ ...dead, status: 502, refresh: async () => true, signedIn: () => true }), 'retry')
-  assert.equal(await recoverExpiredSession({ ...dead, status: 502, alreadyRetried: true }), 'stay')
+  for (const status of [502, 503, 504, undefined]) {
+    assert.equal(await recoverExpiredSession({ ...live, status }), 'stay', `status ${status}`)
+  }
+  assert.equal(await recoverExpiredSession({ ...live, status: 500 }), 'stay', 'an API error is the API answering')
+  assert.equal(
+    await recoverExpiredSession({
+      status: 502,
+      alreadyRetried: true,
+      refresh: async () => true,
+      signedIn: () => true,
+      expired: () => false,
+    }),
+    'stay',
+    'retried gateway failure still stays when the token is live',
+  )
+  assert.equal(
+    await recoverExpiredSession({
+      status: 502,
+      alreadyRetried: false,
+      refresh: async () => false,
+      signedIn: () => false,
+      expired: () => false,
+    }),
+    'sign-in',
+    'gateway failure with no session still signs in',
+  )
 })
 
-test('AUTH-009: a rejected session refreshes once, then returns to sign-in', async () => {
+test('AUTH-009: device offline and optional polls stay signed in on gateway failure', async () => {
+  const live = {
+    alreadyRetried: false,
+    refresh: async () => true,
+    signedIn: () => true,
+    expired: () => false,
+    gatewaySignIn: false,
+  }
+  for (const status of [502, 503, 504, undefined]) {
+    assert.equal(await recoverExpiredSession({ ...live, status }), 'stay', `status ${status}`)
+  }
+  assert.equal(
+    await recoverExpiredSession({ ...live, status: 401 }),
+    'retry',
+    'a real 401 still refreshes when gatewaySignIn is off',
+  )
+  assert.equal(
+    await recoverExpiredSession({ ...live, status: 401, alreadyRetried: true }),
+    'sign-in',
+    'a second 401 still signs in',
+  )
+})
+
+test('AUTH-009: expired JWT or 401 refreshes once, then returns to sign-in', async () => {
   assert.equal(await recoverExpiredSession({ status: 200, alreadyRetried: false, refresh: async () => false, signedIn: () => false }), 'stay')
-  assert.equal(await recoverExpiredSession({ status: 401, alreadyRetried: true, refresh: async () => true, signedIn: () => true }), 'stay')
+  assert.equal(await recoverExpiredSession({ status: 401, alreadyRetried: true, refresh: async () => true, signedIn: () => true }), 'sign-in')
   let calls = 0
   assert.equal(await recoverExpiredSession({
     status: 401,
@@ -49,4 +98,26 @@ test('AUTH-009: a rejected session refreshes once, then returns to sign-in', asy
     refresh: async () => false,
     signedIn: () => false,
   }), 'sign-in')
+  assert.equal(
+    await recoverExpiredSession({
+      status: 502,
+      alreadyRetried: false,
+      expired: () => true,
+      refresh: async () => true,
+      signedIn: () => true,
+    }),
+    'retry',
+    'an expired token still refreshes even when the transport looks like a gateway failure',
+  )
+  assert.equal(
+    await recoverExpiredSession({
+      status: 200,
+      alreadyRetried: false,
+      expired: () => true,
+      refresh: async () => false,
+      signedIn: () => false,
+    }),
+    'sign-in',
+    'an expired token signs in even without a gateway status',
+  )
 })

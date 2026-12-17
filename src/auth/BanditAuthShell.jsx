@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Authenticator, ThemeProvider, useAuthenticator } from '@aws-amplify/ui-react'
-import { Hub } from 'aws-amplify/utils'
+import { signIn, signOut } from 'aws-amplify/auth'
+import { Hub, I18n } from 'aws-amplify/utils'
 import '@aws-amplify/ui-react/styles.css'
 import './auth-overrides.css'
 import { Box, Button, CircularProgress, TextField, Typography } from '@mui/material'
@@ -13,6 +14,13 @@ import {
   initPreferRememberFromStorage,
   persistRememberUsernamePreference,
 } from './rememberUsername'
+import { signInReplacingStaleSession } from './staleSignIn'
+
+I18n.putVocabulariesForLanguage('en', {
+  'User is disabled.': 'Your account has been suspended. Contact your Account Owner.',
+  'User is disabled': 'Your account has been suspended. Contact your Account Owner.',
+  'There is already a signed in user.': 'Your previous sign-in expired. Sign in again.',
+})
 
 const FADE_DURATION_MS = 1800
 const DISPLAY_DURATION_MS = 10000
@@ -290,6 +298,9 @@ function BrandedAuthenticator() {
           hideSignUp
           loginMechanisms={['username']}
           components={banditAuthenticatorComponents}
+          services={{
+            handleSignIn: (input) => signInReplacingStaleSession(input, { signIn, signOut }),
+          }}
           formFields={{
             signIn: {
               username: {

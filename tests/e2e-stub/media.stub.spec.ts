@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signInAsVenueAdmin } from '../helpers/auth';
+import { signInAsCloudAdmin, signInAsVenueAdmin } from '../helpers/auth';
 import { openMenuItem } from '../helpers/menuNav';
 import { DATA, forwardCloud, playerCall, resetData, staffCall } from './support';
 
@@ -37,7 +37,10 @@ test('the catalog lists this tenant\'s titles and marks the unpublished one', as
 });
 
 test('a title created in the console is stored and appears in the catalog', async ({ page }) => {
-  await openMedia(page);
+  await forwardCloud(page);
+  await signInAsCloudAdmin(page);
+  await openMenuItem(page, 'organization', 'menu-media-catalog');
+  await expect(page.getByRole('heading', { name: 'Media Catalog', exact: true })).toBeVisible();
   await page.getByTestId('create-media').click();
   await page.getByLabel('Name').fill('Desert Dash');
   await page.getByLabel('Description').fill('A trail through the dunes');
@@ -66,7 +69,10 @@ test('unpublishing a title takes it away from Players, and publishing gives it b
 });
 
 test('editing a title saves the new name and price', async ({ page }) => {
-  await openMedia(page);
+  await forwardCloud(page);
+  await signInAsCloudAdmin(page);
+  await openMenuItem(page, 'organization', 'menu-media-catalog');
+  await expect(page.getByRole('heading', { name: 'Media Catalog', exact: true })).toBeVisible();
   await page.getByTestId(`edit-media-${DATA.trail}`).click();
   await page.getByLabel('Name').fill('Trail Reborn');
   await page.getByRole('button', { name: /^(Save|Update)$/ }).click();
@@ -86,8 +92,11 @@ test('deleting a title removes it from the catalog', async ({ page }) => {
 });
 
 test('the royalties tab opens on this tenant\'s data without an error', async ({ page }) => {
-  await openMedia(page);
-  await page.getByTestId('media-tab-royalties').click();
+  await forwardCloud(page);
+  await signInAsCloudAdmin(page);
+  await openMenuItem(page, 'organization', 'menu-billing');
+  await expect(page.getByRole('heading', { name: /Payments & Billing|Commerce/ })).toBeVisible();
+  await page.getByTestId('commerce-tab-royalties').click();
   await expect(page.getByTestId('media-royalties-table')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 });

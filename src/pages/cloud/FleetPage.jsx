@@ -47,10 +47,11 @@ import {
 
 function inferProductId(modelOrId) {
   const value = String(modelOrId || '')
+  if (value === 'product-demo-treadmill' || value === 'BanditArena-Alpha') return 'bandit-arena-core'
   if (value.startsWith('bandit-arena-') || value.startsWith('product-')) return value
   if (/pro/i.test(value)) return 'bandit-arena-pro'
   if (/core/i.test(value)) return 'bandit-arena-core'
-  return 'product-demo-treadmill'
+  return 'bandit-arena-core'
 }
 
 function usd(n) {
@@ -107,7 +108,7 @@ export default function FleetPage({ initialTab = 'overview' }) {
   const [computeSerialNumber, setComputeSerialNumber] = useState('')
   const [goldenImageId, setGoldenImageId] = useState('golden-alpha-1')
   const [selfTest, setSelfTest] = useState('pass')
-  const [deviceModel, setDeviceModel] = useState('product-demo-treadmill')
+  const [deviceModel, setDeviceModel] = useState('bandit-arena-core')
   const [venueId, setVenueId] = useState('')
   const [buyerKind, setBuyerKind] = useState('operator')
   const [buyerCustomerId, setBuyerCustomerId] = useState('')
@@ -177,7 +178,9 @@ export default function FleetPage({ initialTab = 'overview' }) {
     const nextCustomers = customersRes.data?.customers || []
     setCustomers(nextCustomers)
     setBuyerCustomerId((current) => current || nextCustomers[0]?.customerId || '')
-    setCatalogModels(modelsRes.data?.products || [])
+    setCatalogModels((modelsRes.data?.products || []).filter((product) => (
+      product.productId !== 'product-demo-treadmill' && product.model !== 'BanditArena-Alpha'
+    )))
     setError('')
     const health = await getReleaseHealth({ channel: 'stable', release: '1.3.0' })
     if (!health.error && health.data?.release) setReleaseHealth(health.data)
@@ -616,7 +619,7 @@ export default function FleetPage({ initialTab = 'overview' }) {
             >
               {(catalogModels.length
                 ? catalogModels
-                : [{ productId: 'product-demo-treadmill', name: 'Alpha lab', model: 'BanditArena-Alpha' }]
+                : [{ productId: 'bandit-arena-core', name: 'Bandit Arena Core', model: 'BanditArena-Core' }]
               ).map((product) => (
                 <MenuItem key={product.productId} value={product.productId}>
                   {product.name || product.model || product.productId}
@@ -649,8 +652,8 @@ export default function FleetPage({ initialTab = 'overview' }) {
               value={buyerKind}
               onChange={(e) => setBuyerKind(e.target.value)}
             >
-              <MenuItem value="operator">Operator</MenuItem>
-              <MenuItem value="customer">Customer</MenuItem>
+              <MenuItem value="operator">The open customer</MenuItem>
+              <MenuItem value="customer">Another customer</MenuItem>
             </TextField>
             {buyerKind === 'customer' && (
               <TextField

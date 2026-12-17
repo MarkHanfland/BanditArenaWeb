@@ -144,7 +144,7 @@ const PARK_VENUES = [
 const NEON_DEVICES = [
   {
     instanceId: 'ba-chi-01',
-    displayName: 'River North · Bay 1',
+    displayName: 'River North · Machine 1',
     venueId: 'venue-chi-rivernorth',
     computeSerialNumber: 'BA-CHI-RN-01',
     status: 'online',
@@ -164,7 +164,7 @@ const NEON_DEVICES = [
   },
   {
     instanceId: 'ba-chi-02',
-    displayName: 'River North · Bay 2',
+    displayName: 'River North · Machine 2',
     venueId: 'venue-chi-rivernorth',
     computeSerialNumber: 'BA-CHI-RN-02',
     status: 'online',
@@ -379,18 +379,18 @@ const PARK_DEVICES = [
   },
 ]
 
-function hydrateDevices(devices, venues, fleetId, model = 'BanditArena-Alpha') {
+function hydrateDevices(devices, venues, fleetId, model = 'BanditArena-Core') {
   const byId = Object.fromEntries(venues.map((v) => [v.venueId, v]))
   return devices.map((d, index) => {
     const venue = byId[d.venueId]
     const fallbackName = venue?.district
-      ? `${venue.district} · Bay ${index + 1}`
+      ? `${venue.district} · Machine ${index + 1}`
       : `Treadmill ${index + 1}`
     return {
       ...d,
       displayName: d.displayName || fallbackName,
       fleetId,
-      productId: 'product-demo-treadmill',
+      productId: 'bandit-arena-core',
       model,
       location: {
         source: 'venue_pin',
@@ -413,7 +413,7 @@ export const DEMO_FLEETS = [
     name: 'Neon Circuit',
     shortLabel: 'Downtown entertainment',
     description:
-      'Operator fleet in major-city nightlife and entertainment corridors — walk-up sessions, premium tickets, evening peaks.',
+      'Fleet in major-city nightlife and entertainment corridors — walk-up sessions, premium tickets, evening peaks.',
     operatorName: 'Neon Circuit Entertainment',
     customerId: 'customer-neon-circuit',
     accent: FLEET_ACCENTS.metro,
@@ -423,7 +423,7 @@ export const DEMO_FLEETS = [
   {
     fleetId: 'fleet-horizon-parks',
     name: 'Horizon Parks',
-    shortLabel: 'Theme park company',
+    shortLabel: 'Theme parks',
     description:
       'Destination parks with high daily throughput, bundled park-pass pricing, and multi-unit hubs per gate.',
     operatorName: 'Horizon Parks Company',
@@ -507,5 +507,5 @@ export const GEOLOCATION_FEASIBILITY = {
   summary:
     'Feasible for Alpha demos using venue lat/lng assigned at install. Devices inherit the venue pin via heartbeat metadata; live GPS or Wi-Fi geolocation can replace or refine the pin later without a separate map product.',
   sources: ['venue_registry', 'optional_heartbeat_lastKnownLocation', 'future_gnss_or_wifi_rtt'],
-  privacy: 'Operator-scoped; no continuous personal tracking — device asset pin only.',
+  privacy: 'Visible to the customer only; no continuous personal tracking — device asset pin only.',
 }

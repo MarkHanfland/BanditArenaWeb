@@ -1,5 +1,6 @@
 const demoOperator = {
   operatorId: 'operator-demo-001',
+  customerId: 'customer-demo-001',
   name: 'Bandit Demo Operator',
   status: 'active',
   sessionLimitPerDay: 8,
@@ -14,6 +15,8 @@ const demoVenue = {
   timezone: 'America/Chicago',
   ownerCustomerId: 'customer-demo-001',
   ownerOrgId: 'customer-demo-001',
+  policyProfile: 'booking',
+  siteKind: 'commercial',
   latitude: 41.8781,
   longitude: -87.6298,
   lat: 41.8781,
@@ -28,6 +31,7 @@ const demoCustomer = {
   billingEmail: 'facilities@banditlab.example',
 };
 
+// Each test gets its own copy: the mock edits these records when a page saves.
 export function createCloudFixture() {
   const users = [
     {
@@ -150,7 +154,7 @@ export function createCloudFixture() {
       stream: 'parts',
       unitPriceUsd: 1600,
       componentId: 'hw-membrane',
-      compatibleProductIds: ['product-demo-treadmill', 'bandit-arena-core', 'bandit-arena-pro'],
+      compatibleProductIds: ['bandit-arena-core', 'bandit-arena-pro'],
     },
     {
       skuId: 'BA-ADDON-DOME',
@@ -203,13 +207,23 @@ export function createCloudFixture() {
   ];
 
   return {
-    operator: demoOperator,
-    operators: [demoOperator],
-    customers: [demoCustomer],
-    venues: [demoVenue],
+    operator: { ...demoOperator },
+    operators: [{ ...demoOperator }] as Array<Record<string, any>>,
+    customers: [{ ...demoCustomer }] as Array<Record<string, any>>,
+    venues: [{ ...demoVenue }] as Array<Record<string, any>>,
     users,
     transitions,
     assignments,
+    roleBindings: [] as Array<{ bindingId: string; principal: string; role: string; scopeType: string; scopeId: string }>,
+    staffInvitations: [] as Array<Record<string, unknown>>,
+    suspendedStaff: [] as string[],
+    rolesElsewhere: [] as string[],
+    removedStaff: [] as Array<{ principal: string; emergency: boolean }>,
+    acceptedInvites: [] as string[],
+    reviewCompletion: [] as Array<Record<string, any>>,
+    // The operator accounts role-bindings/me names. Unset means the caller's own, with its venues.
+    myAccounts: null as null | Array<Record<string, any>>,
+    accessReviews: [] as Array<Record<string, any>>,
     licenses,
     reservations,
     media,
@@ -229,6 +243,8 @@ export function createCloudFixture() {
     sessions,
     opsLogs: [] as Array<Record<string, unknown>>,
     opsIncidents: [] as Array<Record<string, unknown>>,
+    venueSimulatorRuns: [] as Array<Record<string, unknown>>,
+    venueSimulatorScenarios: undefined as Array<Record<string, unknown>> | undefined,
     denyFleetAnalytics: true,
     onboardingComplete: false,
     // A test reshapes the venue's day grid; it gets the default grid and returns the one to serve.
@@ -255,8 +271,29 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
     const json = (body: object, status = 200) =>
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
+    // The cloud works in the operator account the request names, or in the caller's own. A venue without an
+    // operatorId is in the caller's own account.
+    const home = fixture.operator?.operatorId;
+    const account = route.request().headers()['x-bandit-tenant'] || home;
+    const accountOf = (venue: Record<string, any>) => venue.operatorId || home;
+    const venuesIn = (operatorId: string) => (fixture.venues || []).filter((venue) => accountOf(venue) === operatorId);
+    // An account with its customer, and its venues with the customer that owns each, as the cloud returns them.
+    const customerOf = (id: string) => (fixture.customers || [demoCustomer]).find((c) => c.customerId === id);
+    const describe = (entry: Record<string, any>, venues = venuesIn(entry.operatorId)) => {
+      const owners = [...new Set(venuesIn(entry.operatorId).map((venue) => venue.ownerCustomerId).filter(Boolean))];
+      const customerId = entry.customerId || (owners.length === 1 ? owners[0] : null);
+      return {
+        ...entry,
+        customerId,
+        customerName: customerOf(customerId)?.name || '',
+        customerStatus: customerOf(customerId)?.status || null,
+        venueCount: venues.length,
+        venues: venues.map((venue) => ({ ...venue, ownerName: customerOf(venue.ownerCustomerId)?.name || '' })),
+      };
+    };
+
     if (path === '/operators/me') {
-      return json({ operator: fixture.operator, message: 'Current Operator context' });
+      return json({ operator: (fixture.operators || []).find((entry) => entry.operatorId === account) || fixture.operator, message: 'Current operator account' });
     }
     if (path === '/onboarding/checklist' && method === 'GET') {
       const waiting = {
@@ -292,19 +329,48 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
     }
     if (path === '/operators' && method === 'GET') {
       return json({
-        operators: fixture.operators || [demoOperator],
-        message: 'Operator list',
+        operators: (fixture.operators || [demoOperator]).map((entry) => describe(entry)),
+        message: 'Operator accounts',
       });
     }
     if (path === '/operators' && method === 'POST') {
       const body = route.request().postDataJSON() || {};
       const operator = {
         operatorId: body.operatorId || `tenant-${Date.now()}`,
-        name: body.name || 'New Operator',
+        name: body.name || 'New account',
         status: 'active',
+        customerId: body.customerId || null,
+        timezone: body.timezone || null,
       };
       fixture.operators = [...(fixture.operators || [{ ...demoOperator }]), operator];
-      return json({ operator, message: 'Operator created' }, 201);
+      return json({ operator, message: 'Operator account created' }, 201);
+    }
+    const ownAccounts = (id: string) => (fixture.operators || []).map((entry) => describe(entry)).filter((entry) => entry.customerId === id);
+    const staysOpenFor = (id: string) => ownAccounts(id).flatMap((entry) => venuesIn(entry.operatorId))
+      .filter((venue) => venue.ownerCustomerId !== id && venue.status !== 'deactivated').map(({ venueId, name }) => ({ venueId, name }));
+    // The customer's venues, and its account unless that still runs a venue of someone else.
+    const setCustomerStatus = (id: string, status: string) => {
+      const accounts = ownAccounts(id).map((entry) => entry.operatorId);
+      const shared = staysOpenFor(id).length > 0;
+      for (const venue of fixture.venues || []) {
+        if (venue.ownerCustomerId !== id) continue;
+        if (status === 'deactivated' && venue.status !== 'deactivated') Object.assign(venue, { status, closedWithCustomer: true });
+        else if (status === 'active' && venue.closedWithCustomer) Object.assign(venue, { status, closedWithCustomer: false });
+      }
+      for (const entry of fixture.operators || []) {
+        if (accounts.includes(entry.operatorId) && (status === 'active' || !shared)) entry.status = status;
+      }
+    };
+    const impactOf = path.match(/^\/(operators|customers|venues)\/([^/]+)\/deactivation-impact$/);
+    if (impactOf && method === 'GET') {
+      const [, kind, id] = impactOf;
+      if (kind !== 'customers') return json({ impact: { activeVenues: venuesIn(id).length, machines: 2, upcomingBookings: 3, staff: 4 } });
+      const venues = (fixture.venues || []).filter((venue) => venue.ownerCustomerId === id && venue.status !== 'deactivated')
+        .map((venue) => ({
+          venueId: venue.venueId, name: venue.name, operatorId: accountOf(venue),
+          operatorName: (fixture.operators || []).find((entry) => entry.operatorId === accountOf(venue))?.name,
+        }));
+      return json({ impact: { activeVenues: venues.length, machines: 2, upcomingBookings: 3, staff: 4, venues, staysOpenFor: staysOpenFor(id) } });
     }
     const operatorItem = path.match(/^\/operators\/([^/]+)$/);
     if (operatorItem && operatorItem[1] !== 'me' && method === 'PATCH') {
@@ -348,6 +414,7 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
       if (!customer) return json({ error: 'Customer not found' }, 404);
       Object.assign(customer, body);
       fixture.customers = customers;
+      if (body.status) setCustomerStatus(customer.customerId, body.status);
       return json({ customer, message: 'Customer updated' });
     }
     if (customerItem && method === 'DELETE') {
@@ -356,12 +423,13 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
       if (!customer) return json({ error: 'Customer not found' }, 404);
       customer.status = 'deactivated';
       fixture.customers = customers;
+      setCustomerStatus(customer.customerId, 'deactivated');
       return json({ customer, message: 'Customer deactivated' });
     }
     if (path === '/venues' && method === 'GET') {
       const customers = fixture.customers || [demoCustomer]
       return json({
-        venues: (fixture.venues || [demoVenue]).map((venue) => {
+        venues: venuesIn(account).map((venue) => {
           const ownerCustomerId = venue.ownerCustomerId || venue.ownerOrgId || null
           const owner = customers.find((c) => c.customerId === ownerCustomerId)
           return { ...venue, ownerCustomerId, ownerName: owner?.name || null }
@@ -376,6 +444,10 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
       const venue = {
         venueId: body.venueId || `venue-${Date.now()}`,
         name: body.name || 'New Venue',
+        operatorId: account,
+        policyProfile: body.policyProfile || 'booking',
+        timezone: body.timezone,
+        formattedAddress: body.formattedAddress,
         status: 'active',
         ownerCustomerId,
         ownerName: owner?.name || null,
@@ -395,7 +467,6 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
           displayName: device.displayName || device.instanceId,
           venueId: device.venueId,
           status: device.status || 'active',
-          localApiUrl: device.localApiUrl || '',
           healthState: device.healthState || 'unknown',
           lastSeen: device.lastSeen || null,
           linkUp: device.linkUp === true,
@@ -455,6 +526,332 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
       fixture.venues = venues;
       return json({ venue, message: 'Venue deactivated' });
     }
+    const dispatchQueue = path.match(/^\/venues\/([^/]+)\/dispatch-queue$/);
+    if (dispatchQueue && method === 'GET') {
+      const venueId = decodeURIComponent(dispatchQueue[1]);
+      fixture.dispatchQueues = fixture.dispatchQueues || {};
+      const queue = fixture.dispatchQueues[venueId] || {
+        venueId,
+        policyProfile: 'theme_park',
+        paused: false,
+        headcount: 0,
+        estimatedWaitMinutes: 0,
+        readyMachines: 2,
+        avgTurnoverSeconds: 48,
+        turnoverTargetSeconds: 60,
+        machines: [
+          { instanceId: 'instance-tp-01', displayName: 'TP-01 Cyclone', dispatchState: 'ready', gate: { sensedOk: true, heightCheck: 'OK', boundaryCheck: 'OK', safetyLatch: 'Secure' } },
+          { instanceId: 'instance-tp-02', displayName: 'TP-02 Cyclone', dispatchState: 'ready', gate: { sensedOk: true, heightCheck: 'OK', boundaryCheck: 'OK', safetyLatch: 'Secure' } },
+        ],
+        waitlist: [],
+      };
+      fixture.dispatchQueues[venueId] = queue;
+      return json({ message: 'Dispatch queue', queue });
+    }
+    if (path.match(/^\/venues\/[^/]+\/dispatch-queue\/entries$/) && method === 'POST') {
+      const venueId = decodeURIComponent(path.split('/')[2]);
+      const body = route.request().postDataJSON() || {};
+      fixture.dispatchQueues = fixture.dispatchQueues || {};
+      const queue = fixture.dispatchQueues[venueId] || { venueId, waitlist: [], machines: [], headcount: 0, paused: false, readyMachines: 1 };
+      const entry = {
+        entryId: `dq-${(queue.waitlist?.length || 0) + 1}`,
+        position: (queue.waitlist?.length || 0) + 1,
+        partySize: body.partySize || 1,
+        riderNumbers: body.source === 'kiosk' ? [1] : [],
+        estimatedWaitMinutes: 2,
+        createdAt: new Date().toISOString(),
+      };
+      queue.waitlist = [...(queue.waitlist || []), entry];
+      queue.headcount = (queue.headcount || 0) + entry.partySize;
+      fixture.dispatchQueues[venueId] = queue;
+      return json({ message: 'Queued', queue, entry }, 201);
+    }
+    if (path.match(/^\/venues\/[^/]+\/dispatch-queue\/(pause|call-next)$/) && method === 'POST') {
+      const parts = path.split('/');
+      const venueId = decodeURIComponent(parts[2]);
+      const action = parts[4];
+      fixture.dispatchQueues = fixture.dispatchQueues || {};
+      const queue = fixture.dispatchQueues[venueId] || { venueId, waitlist: [], machines: [], paused: false, readyMachines: 1 };
+      if (action === 'pause') {
+        const body = route.request().postDataJSON() || {};
+        queue.paused = body.paused !== undefined ? Boolean(body.paused) : !queue.paused;
+      }
+      if (action === 'call-next' && queue.waitlist?.length) {
+        queue.waitlist = queue.waitlist.slice(1);
+        queue.headcount = Math.max(0, (queue.headcount || 1) - 1);
+        if (queue.machines?.[0]) queue.machines[0].dispatchState = 'loading';
+      }
+      fixture.dispatchQueues[venueId] = queue;
+      return json({ message: 'Updated', queue });
+    }
+    if (path.match(/^\/venues\/[^/]+\/machines\/[^/]+\/dispatch/) && method === 'POST') {
+      return json({
+        message: 'Cycle dispatched',
+        machine: { instanceId: 'instance-tp-01', dispatchState: 'in_cycle', gate: { sensedOk: true } },
+        session: { sessionId: 'session-cycle-1', policyProfile: 'theme_park', userId: null },
+      });
+    }
+    const trainingBoard = path.match(/^\/venues\/([^/]+)\/training-board$/);
+    if (trainingBoard && method === 'GET') {
+      const venueId = decodeURIComponent(trainingBoard[1]);
+      return json({
+        message: 'Training board',
+        board: {
+          venueId,
+          policyProfile: 'training',
+          cohorts: [
+            {
+              id: 'coh-1:blk-1',
+              cohortId: 'coh-1',
+              blockId: 'blk-1',
+              name: 'Alpha Squad',
+              windowLabel: '14:00 - 16:00',
+              label: 'Alpha Squad (14:00 - 16:00)',
+            },
+          ],
+          media: [
+            {
+              mediaId: 'media-demo-001',
+              title: 'Urban Breach Sim v2.4',
+              stagedAcrossFleet: true,
+              label: 'Urban Breach Sim v2.4 (Staged across fleet)',
+            },
+          ],
+          stats: { totalTrainees: 2, checkedIn: 1, eligibleReady: 1, readyToStart: 1, actionNeeded: 1 },
+          trainees: [
+            {
+              cohortId: 'coh-1',
+              blockId: 'blk-1',
+              optionId: 'coh-1:blk-1',
+              cohortName: 'Alpha Squad',
+              userId: 'user-trainee-001',
+              displayName: 'Sgt. M. Vance',
+              rank: 'Sgt.',
+              resourceId: 'instance-tr-01',
+              machineName: 'TR-01 Alpha',
+              scenario: 'Urban Breach Sim v2.4',
+              mediaId: 'media-demo-001',
+              eligibility: 'eligible',
+              action: 'start_run',
+              checkedIn: true,
+              sessionStatus: 'ready',
+              gateOk: true,
+              reservationId: 'slot-train-1',
+            },
+            {
+              cohortId: 'coh-1',
+              blockId: 'blk-1',
+              optionId: 'coh-1:blk-1',
+              cohortName: 'Alpha Squad',
+              userId: 'user-trainee-002',
+              displayName: 'Cpl. R. Chen',
+              rank: 'Cpl.',
+              resourceId: 'instance-tr-02',
+              machineName: 'TR-02 Bravo',
+              scenario: 'Urban Breach Sim v2.4',
+              mediaId: 'media-demo-001',
+              eligibility: 'action_needed',
+              eligibilityReason: 'Waiver Expired',
+              action: 'resolve',
+              checkedIn: false,
+              sessionStatus: 'blocked',
+            },
+          ],
+        },
+      });
+    }
+    if (path === '/cohorts' && method === 'GET') {
+      return json({
+        message: 'Cohorts',
+        cohorts: [{ cohortId: 'coh-1', name: 'Alpha Squad', venueId: 'venue-train-001', status: 'active' }],
+      });
+    }
+    if (path === '/cohorts' && method === 'POST') {
+      const body = route.request().postDataJSON() || {};
+      return json({
+        message: 'Cohort created',
+        cohort: {
+          cohortId: 'coh-new-1',
+          name: body.name || 'New Cohort',
+          venueId: body.venueId,
+          status: 'active',
+          traineeUserIds: [],
+        },
+      }, 201);
+    }
+    if (path === '/venue-simulator/scenarios' && method === 'GET') {
+      return json({
+        message: 'Venue simulator scenarios',
+        scenarios: fixture.venueSimulatorScenarios || [
+          {
+            scenarioId: 'booking.happy-path',
+            profile: 'booking',
+            defaultVenueId: 'venue-demo-001',
+            label: 'Booking happy path',
+            description: 'Enrollment-ready player through session close.',
+            anchors: ['A6', 'B1', 'C4', 'D10', 'D12', 'F3'],
+            requirementIds: ['FR-SW-CFG-011'],
+            defaultMachineCount: 3,
+            optionsSchema: { skipEnrollment: { type: 'boolean', default: false } },
+          },
+          {
+            scenarioId: 'theme_park.queue-dispatch',
+            profile: 'theme_park',
+            defaultVenueId: 'test-venue-theme-park',
+            label: 'Theme park queue + dispatch',
+            description: 'Enqueue, Call Next, Dispatch.',
+            anchors: ['CP1', 'CP3', 'DP1'],
+            requirementIds: ['FR-SW-CFG-011', 'FR-SW-SVC-045'],
+            defaultMachineCount: 4,
+            optionsSchema: { enqueueCount: { type: 'integer', default: 3 } },
+          },
+        ],
+      });
+    }
+    if (path === '/venue-simulator/runs' && method === 'GET') {
+      return json({
+        message: 'Venue simulator runs',
+        runs: fixture.venueSimulatorRuns || [],
+      });
+    }
+    if (path === '/venue-simulator/runs' && method === 'POST') {
+      const body = route.request().postDataJSON() || {};
+      const run = {
+        runId: `sim-mock-${(fixture.venueSimulatorRuns || []).length + 1}`,
+        scenarioId: body.scenarioId,
+        venueId: body.venueId,
+        status: 'passed',
+        outcome: 'pass',
+        machineCount: body.machineCount || 3,
+        options: body.options || {},
+        steps: [
+          { stepId: 'CFG', requirementId: 'FR-SW-CFG-010', status: 'pass', detail: `Venue ${body.venueId}` },
+          { stepId: 'RUN', requirementId: 'FR-SW-CFG-011', status: 'pass', detail: 'Mock run completed' },
+        ],
+        generated: {},
+        devices: [],
+        createdAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+      };
+      fixture.venueSimulatorRuns = [run, ...(fixture.venueSimulatorRuns || [])];
+      return json({ message: 'Venue simulator run finished', run }, 201);
+    }
+    const simRun = path.match(/^\/venue-simulator\/runs\/([^/]+)(?:\/(stop|reset))?$/);
+    if (simRun && method === 'GET') {
+      const run = (fixture.venueSimulatorRuns || []).find((r) => r.runId === decodeURIComponent(simRun[1]));
+      if (!run) return json({ error: 'Simulator run not found', code: 'SIMULATOR_RUN_NOT_FOUND' }, 404);
+      return json({ message: 'Venue simulator run', run });
+    }
+    if (simRun && method === 'POST' && simRun[2]) {
+      const runId = decodeURIComponent(simRun[1]);
+      const run = (fixture.venueSimulatorRuns || []).find((r) => r.runId === runId);
+      if (!run) return json({ error: 'Simulator run not found', code: 'SIMULATOR_RUN_NOT_FOUND' }, 404);
+      run.status = simRun[2] === 'reset' ? 'reset' : 'stopped';
+      return json({ message: `Venue simulator run ${simRun[2]}`, run });
+    }
+    if (path === '/role-bindings/me' && method === 'GET') {
+      const mine = (fixture.myAccounts || [{ ...fixture.operator, venues: venuesIn(home) }]).map((entry) => describe(entry, entry.venues));
+      return json({
+        bindings: [], tenants: mine.map((entry) => entry.operatorId), operators: mine, homeOperatorId: home, message: 'Your role bindings',
+      });
+    }
+    if (path === '/role-bindings' && method === 'GET') {
+      return json({ bindings: fixture.roleBindings, suspended: fixture.suspendedStaff, rolesElsewhere: fixture.rolesElsewhere, message: 'Role bindings' });
+    }
+    if (path === '/role-bindings' && method === 'POST') {
+      const body = route.request().postDataJSON() || {};
+      const binding = {
+        bindingId: `bind-${fixture.roleBindings.length + 1}`,
+        principal: body.principal,
+        role: body.role,
+        scopeType: body.scopeType,
+        scopeId: body.scopeId,
+      };
+      fixture.roleBindings.push(binding);
+      return json({ message: 'Role binding granted', binding, cognitoSync: { synced: true } });
+    }
+    const roleBinding = path.match(/^\/role-bindings\/([^/]+)$/);
+    if (roleBinding && method === 'DELETE') {
+      fixture.roleBindings = fixture.roleBindings.filter((entry) => entry.bindingId !== decodeURIComponent(roleBinding[1]));
+      return json({ message: 'Role binding removed' });
+    }
+    const operatorRestore = path.match(/^\/admin\/operators\/([^/]+)\/restore$/);
+    if (operatorRestore && method === 'POST') {
+      const operator = (fixture.operators || []).find((entry) => entry.operatorId === decodeURIComponent(operatorRestore[1]));
+      if (!operator) return json({ error: 'Operator not found' }, 404);
+      operator.status = 'active';
+      return json({ message: 'Operator restored', operator });
+    }
+    const staffAction = path.match(/^\/staff\/([^/]+)\/(disable|suspend|enable)$/);
+    if (staffAction && method === 'POST') {
+      const principal = decodeURIComponent(staffAction[1]);
+      fixture.suspendedStaff = fixture.suspendedStaff.filter((entry) => entry !== principal);
+      if (staffAction[2] === 'suspend') fixture.suspendedStaff.push(principal);
+      if (staffAction[2] === 'disable') {
+        fixture.removedStaff.push({ principal, emergency: (route.request().postDataJSON() || {}).emergency === true });
+        fixture.roleBindings = fixture.roleBindings.filter((entry) => entry.principal !== principal);
+      }
+      return json({ message: 'Staff updated', principal });
+    }
+    if (path === '/access-reviews/completion' && method === 'GET') {
+      return json({ message: 'Access review completion', tenants: fixture.reviewCompletion });
+    }
+    if (path === '/access-reviews' && method === 'GET') {
+      return json({ message: 'Access reviews', exemption: null, reviews: fixture.accessReviews });
+    }
+    const reviewPath = path.match(/^\/access-reviews\/([^/]+)(?:\/items\/([^/]+))?$/);
+    if (reviewPath) {
+      const review = fixture.accessReviews.find((entry) => entry.reviewId === decodeURIComponent(reviewPath[1]));
+      if (!review) return json({ error: 'Access review not found' }, 404);
+      if (method === 'POST') {
+        const item = review.items.find((entry) => entry.bindingId === decodeURIComponent(reviewPath[2]));
+        item.decision = route.request().postDataJSON().decision === 'confirm' ? 'confirmed' : 'removed';
+        if (review.items.every((entry) => ['confirmed', 'removed'].includes(entry.decision))) review.status = 'completed';
+      }
+      return json({ message: 'Access review', review });
+    }
+    if (path === '/staff-invitations' && method === 'GET') {
+      return json({ invitations: fixture.staffInvitations, message: 'Staff invitations' });
+    }
+    if (path === '/staff-invitations' && method === 'POST') {
+      const body = route.request().postDataJSON() || {};
+      const invitation = {
+        inviteId: `inv-${fixture.staffInvitations.length + 1}`,
+        email: body.email,
+        role: body.role,
+        scopeType: body.scopeType,
+        scopeId: body.scopeId,
+        status: 'pending',
+        expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
+      };
+      fixture.staffInvitations.push(invitation);
+      return json({
+        message: 'Invitation sent',
+        invitation,
+        email: { status: 'queued', provider: 'ses' },
+      });
+    }
+    if (path === '/staff-invitations/accept' && method === 'POST') {
+      const { token } = route.request().postDataJSON() || {};
+      if (token !== 'good-token') return json({ error: 'Invitation not found or already used', code: 'INVITATION_NOT_FOUND' }, 404);
+      fixture.acceptedInvites.push(token);
+      return json({ message: 'Invitation accepted' });
+    }
+    const resend = path.match(/^\/staff-invitations\/([^/]+)\/resend$/);
+    if (resend && method === 'POST') {
+      const invitation = fixture.staffInvitations.find((entry) => entry.inviteId === decodeURIComponent(resend[1]));
+      if (!invitation) return json({ error: 'Invitation not found' }, 404);
+      Object.assign(invitation, { status: 'pending', expiresAt: new Date(Date.now() + 7 * 86400000).toISOString() });
+      return json({ message: 'Invitation sent again', invitation, email: { status: 'queued', provider: 'ses' } });
+    }
+    const staffInvite = path.match(/^\/staff-invitations\/([^/]+)$/);
+    if (staffInvite && method === 'DELETE') {
+      const inviteId = decodeURIComponent(staffInvite[1]);
+      const invitation = fixture.staffInvitations.find((entry) => entry.inviteId === inviteId);
+      if (invitation) invitation.status = 'revoked';
+      return json({ message: 'Invitation revoked', inviteId });
+    }
+
     const venueRoles = path.match(/^\/venues\/([^/]+)\/roles$/);
     if (venueRoles && method === 'GET') {
       const venueId = venueRoles[1];
@@ -1278,9 +1675,11 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
             modelGlbUrl: null,
           },
           {
-            productId: 'product-demo-treadmill',
-            name: 'Alpha lab',
-            model: 'BanditArena-Alpha',
+            productId: 'bandit-arena-frontier',
+            name: 'Bandit Arena Frontier',
+            model: 'BanditArena-Frontier',
+            modelGlbObjectKey: 'models/bandit-arena-frontier/model.glb',
+            modelGlbUrl: null,
           },
         ],
         message: 'Treadmill models',

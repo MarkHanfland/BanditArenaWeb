@@ -1,389 +1,218 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import {
-  Alert,
-  Button,
-  Checkbox,
-  Chip,
-  CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  FormControlLabel,
-  MenuItem,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableRow,
-  TextField,
-  Typography,
-} from '@mui/material'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, Box, Button, CircularProgress, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
+import AddIcon from '@mui/icons-material/Add'
 import PageScaffold from '../../components/shared/PageScaffold'
 import {
-  createCustomer,
-  createOperator,
-  createVenue,
-  deactivateCustomer,
-  deactivateOperator,
-  deactivateVenue,
-  listCustomers,
-  listOperators,
-  listVenues,
-  patchCustomer,
-  patchOperator,
-  patchVenue,
+  createOperator, createVenue, deactivateCustomer, deactivateVenue, getAccessReviewCompletion, listCustomers, listOperators,
+  patchCustomer, patchVenue,
 } from '../../api/cloud'
+import { useVenue } from '../../session/VenueContext'
+import { buildDirectory, filterCustomers, isOpen } from './accounts/accountsDirectory'
+import CustomerCard from './accounts/CustomerCard'
+import DeactivateDialog from './accounts/DeactivateDialog'
+import NewCustomerDialog from './accounts/NewCustomerDialog'
+import RecordDialog from './accounts/RecordDialog'
 
-/** Product entities: Customer, Operator, Venue (`/operators`, `operatorId`). */
-const TABS = [
-  { id: 'customers', label: 'Customers' },
-  { id: 'operators', label: 'Operators' },
-  { id: 'venues', label: 'Venues' },
-]
+const DEACTIVATE = {
+  customers: (target) => deactivateCustomer(target.id),
+  venues: (target) => deactivateVenue(target.id, { tenant: target.tenant }),
+}
+const REACTIVATE = {
+  customers: (target) => patchCustomer(target.id, { status: 'active' }),
+  venues: (target) => patchVenue(target.id, { status: 'active' }, { tenant: target.tenant }),
+}
 
+const START = { operators: [], customers: [], reviews: new Map(), operatorsError: '', customersError: '' }
+const STATUSES = [['active', 'Active'], ['deactivated', 'Deactivated'], ['all', 'All']]
+
+/** FR-SW-UI-022 / FR-SW-SVC-003: every customer with its venues and staff, for a Cloud Administrator. */
 export default function AccountsPage() {
-  const [tab, setTab] = useState('customers')
+  const scope = useVenue()
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
-  const [customers, setCustomers] = useState([])
-  const [operators, setOperators] = useState([])
-  const [venues, setVenues] = useState([])
-  const [name, setName] = useState('')
-  const [ownerCustomerId, setOwnerCustomerId] = useState('')
-  const [editRow, setEditRow] = useState(null)
-  const [editName, setEditName] = useState('')
-  const [editTimezone, setEditTimezone] = useState('')
-  const [editBillingEmail, setEditBillingEmail] = useState('')
-  const [editNotes, setEditNotes] = useState('')
-  const [editOwnerCustomerId, setEditOwnerCustomerId] = useState('')
-  const [editPublished, setEditPublished] = useState(true)
+  const [lists, setLists] = useState(START)
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState('active')
+  const [openId, setOpenId] = useState('')
+  const [message, setMessage] = useState(null)
+  const [editing, setEditing] = useState(null)
+  const [closing, setClosing] = useState(null)
+  const [creating, setCreating] = useState(false)
+  // Accounts made here, so a second try at adding a venue does not make another one.
+  const madeAccounts = useRef(new Map())
 
   const load = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    const [customersRes, operatorsRes, venuesRes] = await Promise.all([
-      listCustomers(),
-      listOperators(),
-      listVenues(),
-    ])
-    const firstError = customersRes.error || operatorsRes.error || venuesRes.error
-    if (firstError && !customersRes.data && !operatorsRes.data && !venuesRes.data) {
-      setError(firstError)
-      setLoading(false)
-      return
-    }
-    const nextCustomers = customersRes.data?.customers || []
-    setCustomers(nextCustomers)
-    setOperators(operatorsRes.data?.operators || [])
-    setVenues(venuesRes.data?.venues || [])
-    setOwnerCustomerId((current) => current || nextCustomers[0]?.customerId || '')
+    // Asked from the administrator's own account, so the list is the same whichever customer is open.
+    const [operators, customers, reviews] = await Promise.all([listOperators({ tenant: null }), listCustomers(), getAccessReviewCompletion()])
+    setLists((current) => ({
+      // A list that could not be read again keeps what is on screen, and the page says so.
+      operators: operators.data?.operators || current.operators,
+      customers: customers.data?.customers || current.customers,
+      reviews: new Map((reviews.data?.tenants || []).map((row) => [row.tenantId, row])),
+      operatorsError: operators.error || '',
+      customersError: customers.error || '',
+    }))
     setLoading(false)
   }, [])
 
-  useEffect(() => {
-    load()
-  }, [load])
+  useEffect(() => { load() }, [load])
 
-  const handleCreate = async () => {
-    const trimmed = name.trim()
-    if (!trimmed) return
-    setMessage('')
+  /** Shows the result, and reads both this page and the header again. */
+  const finish = (text, severity = 'success') => {
+    setMessage({ text, severity })
+    return Promise.all([load(), scope?.refresh?.()])
+  }
+
+  const directory = useMemo(() => buildDirectory(lists), [lists])
+  const shown = useMemo(() => filterCustomers(directory, { query, status }), [directory, query, status])
+
+  const openScreen = async (screen, customerId, venueId = '') => {
+    const failed = await scope?.switchTo({ customerId, venueId })
+    if (failed) setMessage({ text: failed, severity: 'error' })
+    // The menu follows the venue that was just opened, so let it settle first.
+    else window.setTimeout(() => window.dispatchEvent(new CustomEvent('bandit:open-menu', { detail: screen })), 0)
+  }
+
+  /** Staff of a venue come with the customer's own account, so open a venue that is in it. */
+  const openStaff = (customer) => {
+    const venue = customer.venues.find((row) => isOpen(row) && row.operatorId === customer.account?.operatorId)
+    return openScreen('staff', customer.customerId, venue?.venueId)
+  }
+
+  /** The operator account of a customer. One that has none yet gets it with its first venue. */
+  const accountFor = async (customerId, timezone) => {
+    const row = directory.find((customer) => customer.customerId === customerId)
+    const known = row?.account?.operatorId || madeAccounts.current.get(customerId)
+    if (known) return { operatorId: known }
+    const made = await createOperator({ name: row.name, customerId, ...(timezone ? { timezone } : {}) })
+    if (made.error) return { error: made.error }
+    madeAccounts.current.set(customerId, made.data.operator.operatorId)
+    return { operatorId: made.data.operator.operatorId }
+  }
+
+  const save = async (body, { operatedBy } = {}) => {
+    const { kind, record, customer } = editing
     let result
-    if (tab === 'customers') {
-      result = await createCustomer({ name: trimmed })
-    } else if (tab === 'operators') {
-      result = await createOperator({ name: trimmed })
-    } else {
-      if (!ownerCustomerId) {
-        setMessage('Select a Venue owner (Customer) before creating a Venue')
-        return
-      }
-      result = await createVenue({
-        name: trimmed,
-        ownerCustomerId,
-      })
+    if (kind === 'customer') result = await patchCustomer(record.customerId, body)
+    else if (record) result = await patchVenue(record.venueId, body, { tenant: record.operatorId })
+    else {
+      const account = await accountFor(operatedBy, body.timezone)
+      result = account.error ? account : await createVenue(body, { tenant: account.operatorId })
     }
-    if (result.error) {
-      setMessage(result.error)
+    if (result.error) return result.error
+    setEditing(null)
+    const name = body.name || record?.name
+    finish(record ? `Saved ${name}.` : `Added ${name} to ${customer.name}.`)
+    return ''
+  }
+
+  const deactivate = async (target) => {
+    const result = await DEACTIVATE[target.kind](target)
+    if (result.error) return result.error
+    setClosing(null)
+    finish(`Deactivated ${target.name}.`)
+    return ''
+  }
+
+  const reactivate = async (target) => {
+    const result = await REACTIVATE[target.kind](target)
+    if (result.error) setMessage({ text: result.error, severity: 'error' })
+    else finish(`Reactivated ${target.name}.${target.kind === 'customers' ? ' Its staff and machines have access again.' : ''}`)
+  }
+
+  const customerDone = (done, { unfinished = false } = {}) => {
+    setCreating(false)
+    setQuery('')
+    setStatus('active')
+    if (done.customer) setOpenId(done.customer.customerId)
+    if (unfinished) {
+      finish('The setup is not finished. What was created is listed here, and you can add the rest from the customer.', 'warning')
       return
     }
-    setName('')
-    setMessage(
-      tab === 'customers'
-        ? `Created Customer ${result.data?.customer?.customerId}`
-        : tab === 'operators'
-          ? `Created Operator ${result.data?.operator?.operatorId}`
-          : `Created Venue ${result.data?.venue?.venueId}`,
-    )
-    await load()
-  }
-
-  const openEdit = (row) => {
-    setEditRow(row)
-    setEditName(row.name || '')
-    setEditTimezone(row.timezone || '')
-    setEditBillingEmail(row.billingEmail || '')
-    setEditNotes(row.notes || '')
-    setEditOwnerCustomerId(row.ownerCustomerId || ownerCustomerId)
-    setEditPublished(row.published !== false)
-  }
-
-  const handleSaveEdit = async () => {
-    if (!editRow) return
-    setMessage('')
-    const id = editRow.customerId || editRow.operatorId || editRow.venueId
-    let result
-    if (tab === 'customers') {
-      result = await patchCustomer(id, {
-        name: editName.trim(),
-        billingEmail: editBillingEmail.trim() || null,
-        notes: editNotes.trim() || null,
-      })
-    } else if (tab === 'operators') {
-      result = await patchOperator(id, {
-        name: editName.trim(),
-        timezone: editTimezone.trim() || undefined,
-      })
-    } else {
-      result = await patchVenue(id, {
-        name: editName.trim(),
-        timezone: editTimezone.trim() || undefined,
-        ownerCustomerId: editOwnerCustomerId || undefined,
-        published: editPublished,
-      })
+    const { invitation } = done
+    let invited = ' Invite an Account Owner from Manage staff.'
+    if (invitation) {
+      invited = invitation.mailed
+        ? ` An invitation was sent to ${invitation.email}.`
+        : ` The invitation for ${invitation.email} was saved, but the email could not be sent.`
     }
-    if (result.error) {
-      setMessage(result.error)
-      return
-    }
-    setEditRow(null)
-    setMessage(`Updated ${id}`)
-    await load()
+    finish(`Created ${done.customer.name || 'the customer'}.${invited}`, invitation && !invitation.mailed ? 'warning' : 'success')
   }
 
-  const handleDeactivate = async (id) => {
-    setMessage('')
-    let result
-    if (tab === 'customers') result = await deactivateCustomer(id)
-    else if (tab === 'operators') result = await deactivateOperator(id)
-    else result = await deactivateVenue(id)
-    if (result.error) {
-      setMessage(result.error)
-      return
-    }
-    setMessage(`Deactivated ${id}`)
-    await load()
-  }
-
-  const rows =
-    tab === 'customers' ? customers : tab === 'operators' ? operators : venues
-
+  const failed = (lists.operatorsError || lists.customersError) && !directory.length
   return (
     <PageScaffold
-      title="Customers / Operators / Venues"
-      category="Business & Commerce"
-      description="Customer (buyer / Venue owner), Operator (estate boundary), and Venue (site). Treadmills bind Operator + Venue + Customer."
+      title="Customers & Venues"
+      description="Every customer with its venues and staff. Changes here do not change the customer in the top bar. Open in Console does."
+      actions={(
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setCreating(true)} disabled={loading} data-testid="accounts-new" sx={{ minHeight: 44 }}>
+          New customer
+        </Button>
+      )}
     >
-      {loading && <CircularProgress size={24} />}
-      {error && <Alert severity="error">{error}</Alert>}
-      {message && (
-        <Alert severity="info" sx={{ mb: 2 }} data-testid="accounts-message">
-          {message}
-        </Alert>
-      )}
-      {!loading && (
-        <Stack spacing={2}>
-          <Stack direction="row" spacing={1}>
-            {TABS.map((entry) => (
-              <Button
-                key={entry.id}
-                variant={tab === entry.id ? 'contained' : 'outlined'}
-                onClick={() => setTab(entry.id)}
-                data-testid={`accounts-tab-${entry.id}`}
-              >
-                {entry.label}
-              </Button>
-            ))}
-          </Stack>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="flex-start">
-            <TextField
-              label={
-                tab === 'venues'
-                  ? 'Venue name'
-                  : tab === 'operators'
-                    ? 'Operator name'
-                    : 'Customer name'
-              }
-              size="small"
-              sx={{ minWidth: 240 }}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              inputProps={{ 'data-testid': 'accounts-name' }}
-            />
-            {tab === 'venues' && (
-              <TextField
-                select
-                label="Venue owner (Customer)"
-                size="small"
-                sx={{ minWidth: 240 }}
-                value={ownerCustomerId}
-                onChange={(e) => setOwnerCustomerId(e.target.value)}
-                inputProps={{ 'data-testid': 'accounts-owner-customer' }}
-              >
-                {customers.map((customer) => (
-                  <MenuItem key={customer.customerId} value={customer.customerId}>
-                    {customer.name || customer.customerId}
-                  </MenuItem>
-                ))}
-              </TextField>
-            )}
-            <Button
-              variant="contained"
-              onClick={handleCreate}
-              disabled={!name.trim() || (tab === 'venues' && !ownerCustomerId)}
-              data-testid="accounts-create"
-            >
-              Create
-            </Button>
-          </Stack>
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>Id</TableCell>
-                <TableCell>Name</TableCell>
-                <TableCell>Status</TableCell>
-                {tab === 'venues' && <TableCell>Owner</TableCell>}
-                <TableCell align="right">Actions</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {rows.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={tab === 'venues' ? 5 : 4}>
-                    <Typography color="text.secondary">No records yet.</Typography>
-                  </TableCell>
-                </TableRow>
-              )}
-              {rows.map((row) => {
-                const id = row.customerId || row.operatorId || row.venueId
-                return (
-                  <TableRow key={id}>
-                    <TableCell>{id}</TableCell>
-                    <TableCell>{row.name}</TableCell>
-                    <TableCell>
-                      <Chip size="small" label={row.status || 'active'} />
-                    </TableCell>
-                    {tab === 'venues' && (
-                      <TableCell>
-                        {row.ownerName || row.ownerCustomerId || '—'}
-                      </TableCell>
-                    )}
-                    <TableCell align="right">
-                      <Button size="small" onClick={() => openEdit(row)} data-testid={`accounts-edit-${id}`}>
-                        Edit
-                      </Button>
-                      <Button
-                        size="small"
-                        disabled={row.status === 'deactivated'}
-                        onClick={() => handleDeactivate(id)}
-                        data-testid={`accounts-deactivate-${id}`}
-                      >
-                        Deactivate
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-        </Stack>
-      )}
-
-      <Dialog open={Boolean(editRow)} onClose={() => setEditRow(null)} maxWidth="xs" fullWidth>
-        <DialogTitle>
-          Edit {tab === 'customers' ? 'Customer' : tab === 'operators' ? 'Operator' : 'Venue'}
-        </DialogTitle>
-        <DialogContent>
+      <Stack spacing={2}>
+        {message ? (
+          <Alert severity={message.severity} onClose={() => setMessage(null)} data-testid="accounts-message">{message.text}</Alert>
+        ) : null}
+        {lists.operatorsError ? (
+          <Alert severity="error" data-testid="accounts-list-error" action={<Button color="inherit" size="small" onClick={load}>Try again</Button>}>
+            The venues and staff could not be loaded. {lists.operatorsError}
+          </Alert>
+        ) : null}
+        {lists.customersError ? (
+          <Alert severity="warning" data-testid="accounts-customers-error" action={<Button color="inherit" size="small" onClick={load}>Try again</Button>}>
+            The customer details could not be loaded. {lists.customersError}
+          </Alert>
+        ) : null}
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ xs: 'stretch', sm: 'center' }}>
           <TextField
-            label="Name"
-            fullWidth
-            sx={{ mt: 1 }}
-            value={editName}
-            onChange={(e) => setEditName(e.target.value)}
-            inputProps={{ 'data-testid': 'accounts-edit-name' }}
+            label="Search customers and venues"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            inputProps={{ 'data-testid': 'accounts-search' }}
+            sx={{ flex: 1, maxWidth: { sm: 520 } }}
           />
-          {tab === 'customers' && (
-            <>
-              <TextField
-                label="Billing email"
-                fullWidth
-                sx={{ mt: 2 }}
-                value={editBillingEmail}
-                onChange={(e) => setEditBillingEmail(e.target.value)}
-              />
-              <TextField
-                label="Notes"
-                fullWidth
-                sx={{ mt: 2 }}
-                value={editNotes}
-                onChange={(e) => setEditNotes(e.target.value)}
-              />
-            </>
-          )}
-          {(tab === 'operators' || tab === 'venues') && (
-            <TextField
-              label="Timezone"
-              fullWidth
-              sx={{ mt: 2 }}
-              value={editTimezone}
-              onChange={(e) => setEditTimezone(e.target.value)}
+          <ToggleButtonGroup exclusive value={status} onChange={(_event, next) => next && setStatus(next)} aria-label="Status">
+            {STATUSES.map(([value, label]) => (
+              <ToggleButton key={value} value={value} data-testid={`accounts-status-${value}`} sx={{ minHeight: 44, textTransform: 'none' }}>{label}</ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        </Stack>
+        {loading ? <CircularProgress size={24} aria-label="Loading customers" /> : null}
+        {!loading && !failed && !shown.length ? (
+          <Typography color="text.secondary">{query || status !== 'active' ? 'No customer matches.' : 'No customers yet.'}</Typography>
+        ) : null}
+        <Box>
+          {shown.map((customer) => (
+            <CustomerCard
+              key={customer.customerId}
+              customer={customer}
+              review={lists.reviews.get(customer.account?.operatorId)}
+              own={Boolean(customer.account) && customer.account.operatorId === scope?.homeOperatorId}
+              expanded={openId === customer.customerId}
+              onToggle={() => setOpenId(openId === customer.customerId ? '' : customer.customerId)}
+              onOpen={(customerId, venueId) => openScreen('venue', customerId, venueId)}
+              onOpenStaff={openStaff}
+              onEdit={(kind, record, parent = null) => setEditing({ kind, record, customer: parent })}
+              onAddVenue={(parent) => setEditing({ kind: 'venue', record: null, customer: parent })}
+              onDeactivate={setClosing}
+              onReactivate={reactivate}
             />
-          )}
-          {tab === 'venues' && (
-            <TextField
-              select
-              label="Venue owner (Customer)"
-              fullWidth
-              sx={{ mt: 2 }}
-              value={editOwnerCustomerId}
-              onChange={(e) => setEditOwnerCustomerId(e.target.value)}
-            >
-              {customers.map((customer) => (
-                <MenuItem key={customer.customerId} value={customer.customerId}>
-                  {customer.name || customer.customerId}
-                </MenuItem>
-              ))}
-            </TextField>
-          )}
-          {tab === 'venues' && (
-            <FormControlLabel
-              sx={{ mt: 1 }}
-              control={(
-                <Checkbox
-                  checked={editPublished}
-                  onChange={(event) => setEditPublished(event.target.checked)}
-                  inputProps={{ 'data-testid': 'accounts-public-booking' }}
-                />
-              )}
-              label="Public booking"
-            />
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setEditRow(null)}>Cancel</Button>
-          <Button
-            variant="contained"
-            onClick={handleSaveEdit}
-            disabled={!editName.trim()}
-            data-testid="accounts-save"
-          >
-            Save
-          </Button>
-        </DialogActions>
-      </Dialog>
+          ))}
+        </Box>
+      </Stack>
+
+      {editing ? (
+        <RecordDialog
+          {...editing}
+          customers={lists.customers}
+          customersUnavailable={Boolean(lists.customersError) && !lists.customers.length}
+          onClose={() => setEditing(null)}
+          onSave={save}
+        />
+      ) : null}
+      {closing ? <DeactivateDialog target={closing} onClose={() => setClosing(null)} onConfirm={deactivate} /> : null}
+      {creating ? <NewCustomerDialog customers={lists.customers} onClose={() => setCreating(false)} onDone={customerDone} /> : null}
     </PageScaffold>
   )
 }

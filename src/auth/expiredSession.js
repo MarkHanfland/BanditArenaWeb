@@ -1,4 +1,4 @@
-import { noticeFromAxios, reportPageError } from '../pageError.js'
+import { noticeFromAxios, noteRequestSuccess, reportPageError } from '../pageError.js'
 
 /** A staff or player JWT whose exp has passed. Cognito uses numeric exp; the player portal uses an ISO string. */
 export function jwtExpiryMs(token) {
@@ -28,14 +28,35 @@ export function gatewayFailure(status) {
 }
 
 /**
- * A 401 is a dead session, and so is a gateway failure once the token has expired: the console
- * cannot tell the two apart and must not leave the user on an error. Refresh once; if that does
- * not produce a token, leave for sign-in.
+ * Dead Cognito/JWT session → sign-in. API outages stay put.
+ *
+ * Best practice split:
+ * - 401 or expired JWT: refresh once, retry the request, then sign-in if still dead.
+ * - 502/503/504/network (gatewaySignIn): never treat as logout when a live token remains.
+ *   Cognito is not refreshed for gateway blips — that was causing false login redirects.
+ * - gatewaySignIn false: device offline / optional polls ignore gateway blips entirely.
  * @returns {'stay' | 'retry' | 'sign-in'}
  */
-export async function recoverExpiredSession({ status, alreadyRetried, refresh, signedIn, expired = () => false }) {
-  if (alreadyRetried) return 'stay'
-  if (status !== 401 && !(gatewayFailure(status) && expired())) return 'stay'
+export async function recoverExpiredSession({
+  status,
+  alreadyRetried,
+  refresh,
+  signedIn,
+  expired = () => false,
+  gatewaySignIn = true,
+}) {
+  const gateway = gatewaySignIn && gatewayFailure(status)
+  const tokenDead = expired()
+  const liveToken = !tokenDead && typeof signedIn === 'function' && signedIn()
+
+  // Gateway / network failure with a still-valid access token is an API problem, not auth.
+  if (gateway && !tokenDead) {
+    return liveToken ? 'stay' : 'sign-in'
+  }
+
+  const authish = status === 401 || tokenDead
+  if (!authish) return 'stay'
+  if (alreadyRetried) return 'sign-in'
   if (refresh) {
     const ok = await refresh()
     if (ok && signedIn()) return 'retry'
@@ -44,20 +65,34 @@ export async function recoverExpiredSession({ status, alreadyRetried, refresh, s
 }
 
 /** One response path for every console client. Pages do not handle a dead session themselves. */
-export function attachSessionRecovery(client, { refresh, signedIn, expired, onSignIn, applyAuthorization, reportErrors = true }) {
+export function attachSessionRecovery(client, {
+  refresh,
+  signedIn,
+  expired,
+  onSignIn,
+  applyAuthorization,
+  reportErrors = true,
+  gatewaySignIn = true,
+}) {
   client.interceptors.response.use(
-    (response) => response,
+    (response) => {
+      noteRequestSuccess()
+      return response
+    },
     async (error) => {
       const original = error.config
+      const perRequestGateway = original?.gatewaySignIn
       const decision = await recoverExpiredSession({
         status: error.response?.status,
         alreadyRetried: Boolean(original?._authRetried),
         refresh,
         signedIn,
         expired,
+        gatewaySignIn: perRequestGateway === undefined ? gatewaySignIn : Boolean(perRequestGateway),
       })
       if (!original || decision === 'stay') {
-        if (reportErrors) reportPageError(noticeFromAxios(error))
+        const reportThis = original?.reportPageError
+        if (reportErrors && reportThis !== false) reportPageError(noticeFromAxios(error))
         return Promise.reject(error)
       }
       original._authRetried = true

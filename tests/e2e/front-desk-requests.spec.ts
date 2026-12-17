@@ -16,9 +16,10 @@ test('Front Desk pages make no request the API would refuse', async ({ page }) =
   });
 
   await signInAs(page, 'frontDesk');
-  await expect(page.getByRole('heading', { name: 'Reservations' })).toBeVisible();
-  await page.getByTestId('menu-venue').click();
   await expect(page.getByTestId('venue-dashboard')).toBeVisible();
+  // The machine detail needs a Venue Administrator, so the card does not open it.
+  await page.getByTestId('venue-machine-i1').click();
+  await expect(page.getByTestId('machine-detail')).toHaveCount(0);
   await page.getByTestId('menu-users').click();
   await page.locator('[data-testid^="user-details-"]').first().click();
   await expect(page.getByRole('dialog')).toBeVisible();

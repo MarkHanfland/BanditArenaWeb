@@ -58,7 +58,7 @@ test('SW-093: fleet admin views service logs and acknowledges an incident', asyn
       request.method() === 'GET' && new URL(request.url()).pathname.endsWith('/ops/incidents'),
   );
 
-  await openMenuItem(page, 'administration', 'menu-service-logs');
+  await openMenuItem(page, 'organization', 'menu-service-logs');
   await logsRequest;
   await incidentsRequest;
 
@@ -84,7 +84,7 @@ test('TR-OBS-002 / SVC-018: cloud admin finds a log by its reference and cannot 
   await mockCloudApi(page, fixture);
   await signInAsCloudAdmin(page);
 
-  await openMenuItem(page, 'administration', 'menu-service-logs');
+  await openMenuItem(page, 'organization', 'menu-service-logs');
   await expect(page.getByTestId('service-logs-page')).toBeVisible();
   await expect(page.getByTestId('service-logs-operator')).toHaveCount(0);
   await expect(page.getByTestId('service-incident-ack-inc-e2e-001')).toHaveCount(0);
@@ -97,6 +97,5 @@ test('TR-OBS-002 / SVC-018: cloud admin finds a log by its reference and cannot 
 test('SW-093: venue admin cannot open service logs', async ({ page }) => {
   await mockCloudApi(page);
   await signInAsVenueAdmin(page);
-  await expect(page.getByTestId('menu-group-toggle-administration')).toHaveCount(0);
   await expect(page.getByTestId('menu-service-logs')).toHaveCount(0);
 });

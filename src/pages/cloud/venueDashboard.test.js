@@ -2,9 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   buildVenueBoard,
+  canStartSession,
+  cardPresentation,
+  checkInLabel,
   commandLabel,
   healthLabel,
+  homeMachineStatus,
   hoursLine,
+  machineLiveStatus,
+  machineReportsIdle,
   serviceActions,
   serviceLabel,
   stopNeedsConfirm,
@@ -18,7 +24,7 @@ test('the board puts the machine that is playing first and names the player', ()
     now,
     timeZone: 'America/Chicago',
     machines: [
-      { instanceId: 'bay-2', displayName: 'Bay 2', healthState: 'healthy', localApiUrl: 'http://10.0.0.2:9724' },
+      { instanceId: 'bay-2', displayName: 'Bay 2', healthState: 'healthy' },
       { instanceId: 'bay-1', displayName: 'Bay 1', healthState: 'stale', lastSeen: '2026-11-19T18:00:00.000Z' },
     ],
     users: [{ userId: 'player-1', name: 'Alex Runner' }, { userId: 'player-2', name: 'Jordan Hale' }],
@@ -53,6 +59,29 @@ test('the board puts the machine that is playing first and names the player', ()
   assert.equal(board.cards[1].activity, 'upcoming')
   assert.match(board.cards[1].headline, /Jordan Hale is next at/)
   assert.equal(board.cards[1].needsAttention, false)
+  const numbered = buildVenueBoard({
+    now,
+    timeZone: 'America/Chicago',
+    machines: [
+      { instanceId: 'm10', displayName: 'Sim Machine 10', healthState: 'healthy', linkUp: true, lastSeen: now.toISOString(), treadmillState: 'OPERATING', sessionActive: true },
+      { instanceId: 'm2', displayName: 'Sim Machine 2', healthState: 'healthy', linkUp: true, lastSeen: now.toISOString(), treadmillState: 'USER_STANDBY' },
+    ],
+    users: [],
+    sessions: [{ instanceId: 'm10', status: 'active', userId: 'player-1' }],
+    reservations: [],
+  })
+  assert.deepEqual(numbered.cards.map((card) => card.displayName), ['Sim Machine 2', 'Sim Machine 10'])
+  assert.equal(board.cards[0].playerName, 'Alex Runner')
+  assert.equal(board.cards[0].checkInLabel, 'Checked in')
+  assert.equal(board.summary.sessions.inSession, 1)
+  assert.equal(checkInLabel('booked'), 'Booked, not checked in')
+  const ready = {
+    checkInStatus: 'checked_in',
+    playerUserId: 'player-2',
+  }
+  assert.equal(canStartSession(ready, { key: 'standby' }), true)
+  assert.equal(canStartSession(ready, { key: 'offline' }), false)
+  assert.equal(canStartSession({ checkInStatus: 'booked', playerUserId: 'player-2' }, { key: 'standby' }), false)
 })
 
 test('a venue-local date follows the venue clock, not UTC', () => {
@@ -106,4 +135,306 @@ test('a remote command says whether the machine applied it, refused it, or never
     color: 'error',
   })
   assert.equal(commandLabel({ type: 'safety-start', status: 'expired' }).color, 'warning')
+})
+
+test('UI-018 booking venue machine status distinguishes operating, standby, safety stop, link down, and offline', () => {
+  const stamp = now.toISOString()
+  assert.equal(machineLiveStatus({}, { linkUp: true, treadmillState: 'USER_STANDBY', lastSeen: stamp }, now).label, 'USER_STANDBY')
+  assert.equal(machineLiveStatus({}, { linkUp: true, sessionActive: true, treadmillState: 'OPERATING', lastSeen: stamp }, now).key, 'operating')
+  assert.equal(machineLiveStatus({}, { linkUp: true, sessionActive: false, treadmillState: 'OPERATING', lastSeen: stamp }, now).key, 'standby')
+  assert.equal(machineLiveStatus({}, { linkUp: true, playerSession: { active: false }, sessionActive: true, treadmillState: 'OPERATING', lastSeen: stamp }, now).key, 'standby')
+  assert.equal(machineLiveStatus({}, { linkUp: true, playerSession: { active: true, displayName: 'Alex' }, treadmillState: 'USER_STANDBY', lastSeen: stamp }, now).key, 'operating')
+  assert.equal(machineLiveStatus({}, {
+    linkUp: true,
+    sessionActive: true,
+    treadmillState: 'OPERATING',
+    lastSeen: stamp,
+    services: [{ serviceName: 'CameraSimulator', lifecycle: 'session', running: false, hasHeartbeat: false }],
+  }, now).key, 'standby')
+  assert.equal(machineLiveStatus({}, { safetyLatched: true, treadmillState: 'SAFETY_STOP', lastSeen: stamp }, now).key, 'safety_stop')
+  assert.equal(machineLiveStatus({}, {
+    linkUp: false,
+    lastSeen: new Date(now.getTime() - 45_000).toISOString(),
+  }, now).key, 'link_down')
+  assert.equal(machineLiveStatus({}, {
+    linkUp: false,
+    lastSeen: new Date(now.getTime() - 20 * 60_000).toISOString(),
+  }, now).key, 'offline')
+  assert.equal(machineLiveStatus({ status: 'pending_registration', registrationPending: true }, {}, now).label, 'Pending registration')
+})
+
+test('home status does not report standby or allow a launch while the link is down or unknown', () => {
+  const stamp = now.toISOString()
+  assert.equal(homeMachineStatus({}, null).key, 'offline')
+  assert.equal(homeMachineStatus({}, {}).key, 'offline')
+  assert.equal(homeMachineStatus({}, { treadmillState: 'USER_STANDBY' }).key, 'offline')
+  assert.equal(homeMachineStatus({}, {
+    linkUp: false,
+    treadmillState: 'USER_STANDBY',
+    lastSeen: new Date(now.getTime() - 20 * 60_000).toISOString(),
+  }).key, 'offline')
+  assert.equal(homeMachineStatus({}, {
+    linkUp: true,
+    treadmillState: 'USER_STANDBY',
+    lastSeen: stamp,
+  }).key, 'standby')
+})
+
+test('UI-018 booking venue board summary covers fleet, bookings, groups, and alerts', () => {
+  const board = buildVenueBoard({
+    now,
+    timeZone: 'America/Chicago',
+    machines: [
+      {
+        instanceId: 'bay-1',
+        displayName: 'Bay-01',
+        healthState: 'healthy',
+        linkUp: true,
+        sessionActive: true,
+        treadmillState: 'OPERATING',
+        lastSeen: now.toISOString(),
+      },
+      {
+        instanceId: 'bay-2',
+        displayName: 'Bay-02',
+        healthState: 'healthy',
+        linkUp: true,
+        treadmillState: 'USER_STANDBY',
+        lastSeen: now.toISOString(),
+      },
+    ],
+    users: [{ userId: 'player-1', name: 'Alex' }],
+    sessions: [
+      { instanceId: 'bay-1', status: 'active', userId: 'player-1', groupBookingId: 'group-run-1' },
+    ],
+    reservations: [
+      {
+        slotId: 'slot-1',
+        resourceId: 'bay-1',
+        userId: 'player-1',
+        status: 'checked_in',
+        startTime: '2026-11-19T20:00:00.000Z',
+        endTime: '2026-11-19T20:30:00.000Z',
+        groupBookingId: 'group-run-1',
+      },
+      {
+        slotId: 'slot-2',
+        resourceId: 'bay-2',
+        userId: 'player-1',
+        status: 'booked',
+        source: 'walk_in',
+        startTime: '2026-11-19T21:00:00.000Z',
+        endTime: '2026-11-19T21:30:00.000Z',
+        staffFlag: 'title_disabled',
+      },
+    ],
+    playGroups: [
+      // Roster "active" must not count as an in-progress run.
+      { groupId: 'roster-only', status: 'active' },
+    ],
+    incidents: [{}],
+  })
+  assert.equal(board.summary.fleet.online, 2)
+  assert.equal(board.summary.fleet.operating, 1)
+  assert.equal(board.summary.bookings.total, 2)
+  assert.equal(board.summary.bookings.checkedIn, 1)
+  assert.equal(board.summary.bookings.walkIns, 1)
+  assert.equal(board.summary.groups.inProgress, 1)
+  assert.equal(board.summary.groups.confirmed, 0)
+  assert.equal(board.summary.alerts.flaggedBookings, 1)
+  assert.ok(board.summary.alerts.actionNeeded >= 1)
+})
+
+test('UI-018 Active Groups ignores idle play-group rosters when no machine is running', () => {
+  const board = buildVenueBoard({
+    now,
+    timeZone: 'America/Chicago',
+    machines: [{
+      instanceId: 'bay-1',
+      displayName: 'L5 A2 Tread 1',
+      healthState: 'stale',
+      linkUp: false,
+      lastSeen: null,
+    }],
+    users: [{ userId: 'player-1', name: 'Alex' }],
+    // Stale cloud session on an offline machine must not count as in progress.
+    sessions: [{ instanceId: 'bay-1', status: 'active', userId: 'player-1', groupBookingId: 'stale-group' }],
+    reservations: [],
+    playGroups: [{ groupId: 'roster-1', status: 'active' }],
+    incidents: [],
+  })
+  assert.equal(board.summary.fleet.online, 0)
+  assert.equal(board.summary.groups.inProgress, 0)
+  assert.equal(board.summary.groups.confirmed, 0)
+})
+
+test('booking venue cards sort numerically and a checked-in player inside the load window is turnover', () => {
+  const board = buildVenueBoard({
+    now,
+    timeZone: 'America/Chicago',
+    turnoverTargetSeconds: 300,
+    machines: [
+      { instanceId: 'm2', displayName: 'Sim Machine 2', linkUp: true, treadmillState: 'USER_STANDBY', lastSeen: now.toISOString() },
+    ],
+    users: [{ userId: 'player-2', name: 'Alex M.' }],
+    sessions: [],
+    reservations: [{
+      slotId: 'soon',
+      resourceId: 'm2',
+      userId: 'player-2',
+      status: 'checked_in',
+      startTime: '2026-11-19T20:20:00.000Z',
+      endTime: '2026-11-19T20:50:00.000Z',
+    }],
+  })
+  assert.equal(board.cards[0].turnover.phase, 'loading')
+  assert.equal(board.cards[0].turnover.targetSec, 300)
+  assert.equal(board.summary.turnover.targetSeconds, 300)
+  assert.equal(board.arrivals.length, 1)
+  assert.equal(board.arrivals[0].name, 'Alex M.')
+  assert.equal(board.arrivals[0].eligibilityLabel, 'Eligible')
+})
+
+test('an operating group counts as in progress and leaves the arrivals strip', () => {
+  const machines = [1, 2, 3, 4].map((n) => ({
+    instanceId: `m${n}`,
+    displayName: `Sim Machine ${n}`,
+    linkUp: true,
+    treadmillState: 'OPERATING',
+    sessionActive: true,
+    lastSeen: now.toISOString(),
+  }))
+  const board = buildVenueBoard({
+    now,
+    timeZone: 'America/Chicago',
+    turnoverTargetSeconds: 300,
+    machines,
+    users: [1, 2, 3, 4].map((n) => ({ userId: `p${n}`, name: `Sim Player ${n}` })),
+    sessions: [],
+    playGroups: [{ groupId: 'alpha', name: 'Alpha Group' }],
+    reservations: [1, 2, 3, 4].map((n) => ({
+      slotId: `slot-${n}`,
+      resourceId: `m${n}`,
+      userId: `p${n}`,
+      status: 'checked_in',
+      playGroupId: 'alpha',
+      groupBookingId: 'alpha-booking',
+      startTime: '2026-11-19T20:00:00.000Z',
+      endTime: '2026-11-19T20:30:00.000Z',
+    })),
+  })
+  assert.equal(board.summary.sessions.inSession, 4)
+  assert.equal(board.summary.groups.inProgress, 1)
+  assert.equal(board.summary.groups.readiness, 'Alpha Group · 4/4 Playing')
+  assert.equal(board.arrivals.length, 0)
+  assert.equal(board.summary.turnover.averageSeconds, null)
+  assert.equal(board.cards[0].groupName, 'Alpha Group')
+  assert.equal(board.cards[0].playerName, 'Sim Player 1')
+})
+
+test('an active session leaves arrivals and keeps the reservation clock', () => {
+  const playingNow = new Date('2026-11-19T20:10:00.000Z')
+  const board = buildVenueBoard({
+    now: playingNow,
+    timeZone: 'America/Chicago',
+    turnoverTargetSeconds: 300,
+    machines: [{
+      instanceId: 'm1',
+      displayName: 'Sim Machine 1',
+      linkUp: true,
+      treadmillState: 'USER_STANDBY',
+      sessionActive: false,
+      lastSeen: playingNow.toISOString(),
+    }],
+    users: [{ userId: 'p1', name: 'Sim Player 1' }],
+    sessions: [{ instanceId: 'm1', status: 'active', reservationId: 'slot-1', userId: 'p1', venueId: 'venue-1' }],
+    playGroups: [{ groupId: 'alpha', name: 'Alpha Group' }],
+    reservations: [{
+      slotId: 'slot-1',
+      resourceId: 'm1',
+      userId: 'p1',
+      status: 'checked_in',
+      playGroupId: 'alpha',
+      groupBookingId: 'alpha-booking',
+      startTime: '2026-11-19T20:00:00.000Z',
+      endTime: '2026-11-19T20:30:00.000Z',
+      titleName: 'Alpine Trail Run',
+    }],
+  })
+  assert.equal(board.arrivals.length, 0)
+  assert.equal(board.cards[0].reservationEnd, '2026-11-19T20:30:00.000Z')
+  assert.equal(board.cards[0].mediaName, 'Alpine Trail Run')
+  assert.equal(board.cards[0].liveStatus.key, 'operating')
+  assert.equal(board.summary.groups.readiness, 'Alpha Group · 1/1 Playing')
+})
+
+test('an operating bay keeps the group after the reservation window', () => {
+  const later = new Date('2026-11-19T20:35:00.000Z')
+  const board = buildVenueBoard({
+    now: later,
+    timeZone: 'America/Chicago',
+    machines: [{
+      instanceId: 'm1',
+      displayName: 'Sim Machine 1',
+      productId: 'core',
+      linkUp: true,
+      treadmillState: 'OPERATING',
+      sessionActive: true,
+      lastSeen: later.toISOString(),
+    }],
+    users: [{ userId: 'p1', name: 'Sim Player 1' }],
+    sessions: [],
+    playGroups: [{ groupId: 'alpha', name: 'Alpha Group' }],
+    reservations: [{
+      slotId: 'slot-1',
+      resourceId: 'm1',
+      userId: 'p1',
+      status: 'checked_in',
+      playGroupId: 'alpha',
+      groupBookingId: 'alpha-booking',
+      startTime: '2026-11-19T20:00:00.000Z',
+      endTime: '2026-11-19T20:30:00.000Z',
+      titleName: 'Alpine Trail Run',
+    }],
+  })
+  assert.equal(board.cards[0].groupName, 'Alpha Group')
+  assert.equal(board.cards[0].playerName, 'Sim Player 1')
+  assert.equal(board.cards[0].mediaName, 'Alpine Trail Run')
+  assert.equal(board.cards[0].reservationTime.includes('–'), true)
+  assert.equal(board.summary.groups.inProgress, 1)
+  assert.equal(board.summary.groups.readiness, 'Alpha Group · 1/1 Playing')
+  assert.equal(board.arrivals.length, 0)
+})
+
+test('a safety stop or a lost link is shown even while a session is open', () => {
+  const card = { activity: 'playing', turnover: null }
+  assert.equal(cardPresentation(card, { key: 'safety_stop' }), 'safety_stop')
+  assert.equal(cardPresentation(card, { key: 'offline' }), 'offline')
+  assert.equal(cardPresentation(card, { key: 'operating' }), 'operating')
+  assert.equal(cardPresentation({ activity: 'open' }, { key: 'standby' }), 'idle')
+})
+
+test('a linked machine that reports no session overrides an old open session, but not a new one or a stop', () => {
+  const nowMs = now.getTime()
+  const idle = { linkUp: true, treadmillState: 'USER_STANDBY', sessionActive: false }
+  const old = { startTime: new Date(nowMs - 10 * 60 * 1000).toISOString() }
+  const fresh = { startTime: new Date(nowMs - 10 * 1000).toISOString() }
+  assert.equal(machineReportsIdle(idle, old, nowMs), true)
+  assert.equal(machineReportsIdle(idle, fresh, nowMs), false)
+  assert.equal(machineReportsIdle({ ...idle, linkUp: false }, old, nowMs), false)
+  assert.equal(machineReportsIdle({ ...idle, treadmillState: 'OPERATING' }, old, nowMs), false)
+  assert.equal(machineReportsIdle({ ...idle, safetyLatched: true }, old, nowMs), false)
+})
+
+test('a session left open in the cloud does not show a ready machine as playing', () => {
+  const board = buildVenueBoard({
+    now,
+    timeZone: 'America/Chicago',
+    machines: [{ instanceId: 'bay-1', displayName: 'Bay 1', linkUp: true, treadmillState: 'USER_STANDBY', sessionActive: false }],
+    users: [{ userId: 'player-1', name: 'Alex Runner' }],
+    sessions: [{ instanceId: 'bay-1', status: 'active', userId: 'player-1', startTime: '2026-11-18T20:00:00.000Z' }],
+    reservations: [],
+    incidents: [],
+  })
+  assert.equal(board.playing, 0)
 })

@@ -13,6 +13,8 @@ import {
 import DarkDateField from '../../components/shared/DarkDateField'
 import PageScaffold from '../../components/shared/PageScaffold'
 import { listVenues, patchVenue } from '../../api/cloud'
+import { useAuth } from '../../auth/useAuth'
+import { cloudCapabilities } from '../../auth/rolePermissions'
 import { useVenue } from '../../session/VenueContext'
 
 const DAYS = [
@@ -64,6 +66,9 @@ function weekFromVenue(venue) {
 }
 
 export default function VenueHoursPage() {
+  const { user } = useAuth()
+  // The cloud lets a Venue Administrator and above change hours. A Fleet Administrator reads them.
+  const canEdit = cloudCapabilities(user).venueAdmin
   const venueCtx = useVenue()
   const venueId = venueCtx?.venueId || ''
   const [loading, setLoading] = useState(true)
@@ -147,7 +152,7 @@ export default function VenueHoursPage() {
                 label="Opens"
                 sx={{ minWidth: 140 }}
                 value={week[day]?.open || ''}
-                disabled={week[day]?.closed}
+                disabled={!canEdit || week[day]?.closed}
                 onChange={(event) => setWeek((current) => ({
                   ...current,
                   [day]: { ...current[day], open: event.target.value },
@@ -164,7 +169,7 @@ export default function VenueHoursPage() {
                 label="Closes"
                 sx={{ minWidth: 140 }}
                 value={week[day]?.close || ''}
-                disabled={week[day]?.closed}
+                disabled={!canEdit || week[day]?.closed}
                 onChange={(event) => setWeek((current) => ({
                   ...current,
                   [day]: { ...current[day], close: event.target.value },
@@ -178,6 +183,7 @@ export default function VenueHoursPage() {
               <FormControlLabel
                 control={(
                   <Checkbox
+                    disabled={!canEdit}
                     checked={Boolean(week[day]?.closed)}
                     onChange={(event) => setWeek((current) => ({
                       ...current,
@@ -191,7 +197,7 @@ export default function VenueHoursPage() {
             </Stack>
           ))}
           <Typography variant="h6">Holidays</Typography>
-          <Stack direction="row" spacing={1} alignItems="center">
+          {canEdit ? <Stack direction="row" spacing={1} alignItems="center">
             <DarkDateField
               label="Holiday"
               testId="hours-holiday"
@@ -209,16 +215,19 @@ export default function VenueHoursPage() {
             >
               Add holiday
             </Button>
-          </Stack>
+          </Stack> : null}
+          {!canEdit && !holidays.length ? <Typography color="text.secondary">No holiday closures.</Typography> : null}
           {holidays.map((day) => (
             <Stack key={day} direction="row" spacing={1} alignItems="center">
               <Typography data-testid={`holiday-${day}`}>{day}</Typography>
-              <Button size="small" onClick={() => setHolidays((current) => current.filter((item) => item !== day))}>
-                Remove
-              </Button>
+              {canEdit ? (
+                <Button size="small" onClick={() => setHolidays((current) => current.filter((item) => item !== day))}>
+                  Remove
+                </Button>
+              ) : null}
             </Stack>
           ))}
-          <Button
+          {canEdit ? <Button
             variant="contained"
             onClick={save}
             disabled={saving || !venueId}
@@ -226,7 +235,7 @@ export default function VenueHoursPage() {
             sx={{ alignSelf: 'flex-start', px: 3 }}
           >
             Save hours
-          </Button>
+          </Button> : <Typography color="text.secondary">A Venue Administrator changes the hours.</Typography>}
         </Stack>
       )}
     </PageScaffold>

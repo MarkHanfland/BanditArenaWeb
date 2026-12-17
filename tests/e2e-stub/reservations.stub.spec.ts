@@ -71,7 +71,9 @@ test('cancelling a booked time frees it for everyone', async ({ page }) => {
   await openDay(page, '2099-09-02');
   await page.getByTestId(cell(DATA.full, 2)).click();
   await expect(page.getByTestId('reservation-detail')).toContainText('Adult Player');
+  await expect(page.getByTestId('reservation-detail-card')).toBeVisible();
   await page.getByTestId('reservation-cancel').click();
+  await page.getByTestId('reservation-cancel-confirm-btn').click();
   await expect(page.getByTestId('reservations-message')).toContainText('Reservation cancelled');
   await expect(page.getByTestId(cell(DATA.full, 2))).toContainText('Open');
 

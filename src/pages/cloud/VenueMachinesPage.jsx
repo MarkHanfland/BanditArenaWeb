@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react'
 import {
   Alert,
   Button,
-  CircularProgress,
   Stack,
   Table,
   TableBody,
@@ -12,11 +11,34 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
+import LoadingOverlay from '../../components/shared/LoadingOverlay'
 import PageScaffold from '../../components/shared/PageScaffold'
-import { getVenue, listVenues, patchVenue } from '../../api/cloud'
+import { getMachineLive, getVenue, listVenues, patchVenue } from '../../api/cloud'
 import { useVenue } from '../../session/VenueContext'
+import MachineViewFrame from './machine/MachineViewFrame'
 
-const EMPTY = { instanceId: '', displayName: '', localApiUrl: '' }
+const EMPTY = { instanceId: '', displayName: '' }
+
+const DISPATCH_LABEL = {
+  ready: 'Ready',
+  loading: 'Loading',
+  in_cycle: 'In Cycle',
+  unloading: 'Unloading',
+  closed: 'Closed',
+}
+
+function machineStatusLabel(machine) {
+  if (machine.registrationPending || machine.status === 'pending_registration') {
+    return 'Pending registration'
+  }
+  if (machine.dispatchState && DISPATCH_LABEL[machine.dispatchState]) {
+    return DISPATCH_LABEL[machine.dispatchState]
+  }
+  if (machine.linkUp === false) return 'Link down'
+  if (machine.linkUp === true) return 'Online'
+  if (machine.healthState && machine.healthState !== 'unknown') return machine.healthState
+  return 'Not linked'
+}
 
 export default function VenueMachinesPage() {
   const venueCtx = useVenue()
@@ -28,6 +50,8 @@ export default function VenueMachinesPage() {
   const [machines, setMachines] = useState([])
   const [form, setForm] = useState(EMPTY)
   const [saving, setSaving] = useState(false)
+  const [viewId, setViewId] = useState('')
+  const [live, setLive] = useState(null)
 
   const load = useCallback(async (id) => {
     setLoading(true)
@@ -65,6 +89,24 @@ export default function VenueMachinesPage() {
     load(venueCtx?.venueId || '')
   }, [load, venueCtx])
 
+  useEffect(() => {
+    if (!viewId || !venueId) {
+      setLive(null)
+      return undefined
+    }
+    let cancelled = false
+    const pull = async () => {
+      const result = await getMachineLive(venueId, viewId)
+      if (!cancelled && result.data) setLive(result.data)
+    }
+    pull()
+    const timer = setInterval(pull, 2000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [viewId, venueId])
+
   const save = async () => {
     if (!venueId) return
     setSaving(true)
@@ -73,7 +115,6 @@ export default function VenueMachinesPage() {
       machine: {
         ...(form.instanceId ? { instanceId: form.instanceId } : {}),
         displayName: form.displayName,
-        localApiUrl: form.localApiUrl,
       },
     })
     setSaving(false)
@@ -86,13 +127,29 @@ export default function VenueMachinesPage() {
     setMachines(result.data?.venue?.machines || [])
   }
 
+  const viewing = machines.find((machine) => machine.instanceId === viewId) || null
+
+  if (viewing) {
+    return (
+      <MachineViewFrame
+        title={viewing.displayName || 'Machine'}
+        backLabel="Machines"
+        onBack={() => setViewId('')}
+        venueId={venueId}
+        instanceId={viewing.instanceId}
+        live={live}
+        onOpenInstance={setViewId}
+      />
+    )
+  }
+
   return (
     <PageScaffold
       title="Machines"
       category="Operations"
-      description="Every machine belongs to this venue. Name it here. The venue console reaches the machine through its cloud link, not through a browser address."
+      description="Add a machine to this venue. The new machine stays Pending registration until the treadmill registers to that instance id. A simulator run adds its own machines for the rehearsal. View opens the machine."
     >
-      {loading && <CircularProgress size={24} />}
+      <LoadingOverlay open={loading || saving} message={saving ? 'Saving the machine…' : 'Loading machines…'} />
       {error && <Alert severity="error">{error}</Alert>}
       {message && <Alert severity="info" sx={{ mb: 2 }} data-testid="venue-machines-message">{message}</Alert>}
       {!loading && !error && (
@@ -115,24 +172,32 @@ export default function VenueMachinesPage() {
             <TableHead>
               <TableRow>
                 <TableCell>Name</TableCell>
-                <TableCell>Web address</TableCell>
                 <TableCell>Status</TableCell>
                 <TableCell />
               </TableRow>
             </TableHead>
             <TableBody>
-              {machines.map((machine) => (
-                <TableRow key={machine.instanceId}>
+              {machines.map((machine, index) => (
+                <TableRow
+                  key={machine.instanceId}
+                  sx={index % 2 === 1 ? { bgcolor: 'rgba(255,255,255,0.045)' } : undefined}
+                >
                   <TableCell>{machine.displayName}</TableCell>
-                  <TableCell>{machine.localApiUrl || 'Not set'}</TableCell>
-                  <TableCell>{machine.status}</TableCell>
+                  <TableCell>{machineStatusLabel(machine)}</TableCell>
                   <TableCell align="right">
+                    <Button
+                      size="small"
+                      variant="contained"
+                      onClick={() => setViewId(machine.instanceId)}
+                      data-testid={`venue-machine-view-${machine.instanceId}`}
+                    >
+                      View
+                    </Button>
                     <Button
                       size="small"
                       onClick={() => setForm({
                         instanceId: machine.instanceId,
                         displayName: machine.displayName,
-                        localApiUrl: machine.localApiUrl,
                       })}
                     >
                       Edit
@@ -142,7 +207,7 @@ export default function VenueMachinesPage() {
               ))}
               {!machines.length ? (
                 <TableRow>
-                  <TableCell colSpan={4}>No machines at this venue yet.</TableCell>
+                  <TableCell colSpan={3}>No machines at this venue yet.</TableCell>
                 </TableRow>
               ) : null}
             </TableBody>
@@ -153,13 +218,6 @@ export default function VenueMachinesPage() {
             value={form.displayName}
             onChange={(event) => setForm((current) => ({ ...current, displayName: event.target.value }))}
             inputProps={{ 'data-testid': 'venue-machine-name' }}
-          />
-          <TextField
-            label="Web address"
-            placeholder="http://192.168.1.20:9724"
-            value={form.localApiUrl}
-            onChange={(event) => setForm((current) => ({ ...current, localApiUrl: event.target.value }))}
-            inputProps={{ 'data-testid': 'venue-machine-address' }}
           />
           <Stack direction="row" spacing={1}>
             <Button variant="contained" onClick={save} disabled={saving || !venueId} data-testid="venue-machine-save">

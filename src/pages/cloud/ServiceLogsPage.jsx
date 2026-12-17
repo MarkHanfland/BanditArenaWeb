@@ -156,7 +156,7 @@ export default function ServiceLogsPage() {
                 <TableCell>Severity</TableCell>
                 <TableCell>Code</TableCell>
                 <TableCell>Route</TableCell>
-                <TableCell>Operator</TableCell>
+                <TableCell>Account ID</TableCell>
                 <TableCell>Count</TableCell>
                 <TableCell>Last seen</TableCell>
                 <TableCell />
@@ -213,7 +213,7 @@ export default function ServiceLogsPage() {
                 <TableCell>Severity</TableCell>
                 <TableCell>Code</TableCell>
                 <TableCell>Route</TableCell>
-                <TableCell>Operator</TableCell>
+                <TableCell>Account ID</TableCell>
                 <TableCell>Message</TableCell>
               </TableRow>
             </TableHead>

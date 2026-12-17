@@ -76,11 +76,10 @@ test('session history loads by the locked venue without a player first', async (
 
 test('start session is disabled while a player session is active', async ({ page }) => {
   const { mockConsoleApis } = await import('../helpers/mockApis');
-  const { selectEnrolledPlayer } = await import('../helpers/selectPlayer');
   await mockConsoleApis(page);
   await signInAsVenueAdmin(page);
-  await selectEnrolledPlayer(page, /Alex Runner/, { userId: 'user-demo-001' });
-  await page.getByTestId('header-session-start').click();
+  await openMenuItem(page, 'venue', 'menu-users');
+  await page.getByTestId('start-session-user-demo-001').click();
   await expect(page.getByTestId('menu-venue')).toHaveClass(/Mui-selected/);
 
   await openMenuItem(page, 'venue', 'menu-users');

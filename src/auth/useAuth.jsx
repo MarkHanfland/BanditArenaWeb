@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react'
 import { fetchAuthSession, signOut } from 'aws-amplify/auth'
 import { Hub } from 'aws-amplify/utils'
+import { normalizeCognitoGroups } from './rolePermissions'
 
 const AuthContext = createContext(null)
 const LOCAL_BYPASS_TOKEN = '__bandit_local_auth_bypass__'
@@ -182,13 +183,7 @@ function parseUserFromToken(token, session = null) {
     const [, payloadB64] = token.split('.')
     const json = atob(payloadB64.replace(/-/g, '+').replace(/_/g, '/'))
     const payload = JSON.parse(json)
-    let groups = payload['cognito:groups'] || []
-    if (typeof groups === 'string') {
-      groups = [groups]
-    }
-    if (!Array.isArray(groups)) {
-      groups = []
-    }
+    const groups = normalizeCognitoGroups(payload['cognito:groups'])
 
     return {
       userId: payload.sub,

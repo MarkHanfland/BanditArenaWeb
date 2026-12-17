@@ -7,14 +7,20 @@ import {
   CircularProgress,
   Collapse,
   Divider,
+  Drawer,
+  IconButton,
   List,
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  Link,
   Toolbar,
   Typography,
+  useMediaQuery,
 } from '@mui/material'
+import { useTheme } from '@mui/material/styles'
 import { visuallyHidden } from '@mui/utils'
+import { MAIN_STAGE_SX, NAV_RAIL_SX, SHELL_HEIGHT } from './components/shared/responsiveLayout'
 import DashboardIcon from '@mui/icons-material/Dashboard'
 import SpeedIcon from '@mui/icons-material/Speed'
 import DeviceHubIcon from '@mui/icons-material/DeviceHub'
@@ -23,7 +29,6 @@ import TuneIcon from '@mui/icons-material/Tune'
 import LogoutIcon from '@mui/icons-material/Logout'
 import StopCircleIcon from '@mui/icons-material/StopCircle'
 import PlayCircleFilledWhiteIcon from '@mui/icons-material/PlayCircleFilledWhite'
-import CloudQueueIcon from '@mui/icons-material/CloudQueue'
 import PageErrorBanner from './components/PageErrorBanner'
 import { clearPageError } from './pageError'
 import GroupIcon from '@mui/icons-material/Group'
@@ -50,6 +55,9 @@ import CardMembershipIcon from '@mui/icons-material/CardMembership'
 import LocalOfferIcon from '@mui/icons-material/LocalOffer'
 import DevicesIcon from '@mui/icons-material/Devices'
 import ApartmentIcon from '@mui/icons-material/Apartment'
+import PlaceIcon from '@mui/icons-material/Place'
+import BadgeIcon from '@mui/icons-material/Badge'
+import PersonIcon from '@mui/icons-material/Person'
 import TrendingUpIcon from '@mui/icons-material/TrendingUp'
 import AttachMoneyIcon from '@mui/icons-material/AttachMoney'
 import AdminPanelSettingsIcon from '@mui/icons-material/AdminPanelSettings'
@@ -59,21 +67,31 @@ import FactCheckIcon from '@mui/icons-material/FactCheck'
 import PlaylistAddCheckIcon from '@mui/icons-material/PlaylistAddCheck'
 import AssignmentLateIcon from '@mui/icons-material/AssignmentLate'
 import SchoolIcon from '@mui/icons-material/School'
+import QueueIcon from '@mui/icons-material/Queue'
+import ScienceIcon from '@mui/icons-material/Science'
 import AccountTreeIcon from '@mui/icons-material/AccountTree'
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined'
+import MenuIcon from '@mui/icons-material/Menu'
+import CloseIcon from '@mui/icons-material/Close'
 
 import MediaPage from './pages/cloud/MediaPage'
 import UsersPage from './pages/cloud/UsersPage'
 import BillingPage from './pages/cloud/BillingPage'
-import StaffPage from './pages/cloud/StaffPage'
+import StaffPage, { AcceptStaffInvite } from './pages/cloud/StaffPage'
+import MyProfilePage from './pages/cloud/MyProfilePage'
+import { captureStaffInvite } from './pages/cloud/staffInvite'
 import AccountsPage from './pages/cloud/AccountsPage'
 import UsagePage from './pages/cloud/UsagePage'
 import FleetPage from './pages/cloud/FleetPage'
 import ReservationsPage from './pages/cloud/ReservationsPage'
+import LiveQueuePage from './pages/cloud/LiveQueuePage'
+import CohortRosterPage from './pages/cloud/CohortRosterPage'
+import VenueSimulatorPage from './pages/cloud/VenueSimulatorPage'
 import VenueHoursPage from './pages/cloud/VenueHoursPage'
 import VenueConfigurationPage from './pages/cloud/VenueConfigurationPage'
 import VenueMachinesPage from './pages/cloud/VenueMachinesPage'
 import VenueDashboardPage from './pages/cloud/VenueDashboardPage'
+import HomeTreadmillPage from './pages/cloud/HomeTreadmillPage'
 import SessionHistoryPage from './pages/cloud/SessionHistoryPage'
 import ServiceLogsPage from './pages/cloud/ServiceLogsPage'
 import IncidentsPage from './pages/cloud/IncidentsPage'
@@ -86,18 +104,25 @@ import {
   extractGroupsFromUser,
   filterMenuGroups,
   fleetVenueGated,
+  getAllowedMenuIds,
+  keepOrgFleetOnHome,
   landingMenuId,
   ROLE_ACCOUNT_OWNER,
   deriveUserRole,
 } from './auth/rolePermissions'
 import { DeviceOfflinePanel } from './components/shared/DeviceOfflineBanner'
 import DeviceStatusBand from './components/shared/DeviceStatusBand'
-import ScopeSwitcher from './components/shared/ScopeSwitcher'
+import SafetyStopConfirmDialog from './components/shared/SafetyStopConfirmDialog'
 import ConsoleErrorBoundary from './components/shared/ConsoleErrorBoundary'
 import { PlayerSessionProvider, SESSION_PHASE, usePlayerSession } from './session/PlayerSessionContext'
+import { MediaSelectionProvider, useMediaSelection } from './session/MediaSelectionContext'
 import { HeaderVenueSelect, SidebarVenuePrompt, useVenue, VenueProvider, VenueScopeSync } from './session/VenueContext'
+import MediaSelectionFlow from './pages/cloud/MediaSelectionFlow'
 import { isCloudDeployment } from './config/runtime'
 import { jwtExpiryMs, recoverExpiredSession } from './auth/expiredSession'
+import { staffSessionIsStale } from './auth/staffSession'
+import { getMyProfile } from './api/cloud'
+import ProfileAvatar from './pages/cloud/ProfileAvatar'
 import { useOfflineSession } from './auth/useOfflineSession'
 import {
   setAuthToken,
@@ -109,23 +134,28 @@ import {
   triggerSafetyStart,
   getAuthInfo,
 } from './api/device'
-import { setCloudAuthToken, clearCloudAuthToken, setCloudOperatorId, setCloudRefreshCallback, setCloudLoginCallback, getOnboardingChecklist } from './api/cloud'
+import { setCloudAuthToken, clearCloudAuthToken, setCloudOperatorId, setCloudRefreshCallback, setCloudLoginCallback, getOnboardingChecklist, getDispatchQueue } from './api/cloud'
 import {
   MENU_GROUP,
   MENU_LEAF_CATALOG,
   buildMenuGroups,
   findGroupIdForItem,
   initialExpandedGroupIds,
+  isAdminCenterMenu,
 } from './nav/consoleMenu'
+import { ConsoleChrome, HeaderScopeControl } from './session/ConsoleChrome'
 
 const IMPLEMENTED_PANELS = {
-  media: () => <MediaPage />,
+  media: () => <MediaPage mode="library" />,
+  'media-catalog': () => <MediaPage mode="catalog" />,
   users: () => <UsersPage />,
   reservations: () => <ReservationsPage />,
+  'live-queue': () => <LiveQueuePage />,
+  cohorts: () => <CohortRosterPage />,
   'venue-hours': () => <VenueHoursPage />,
   'venue-configuration': () => <VenueConfigurationPage />,
   'venue-machines': () => <VenueMachinesPage />,
-  venue: () => <VenueDashboardPage />,
+  venue: () => <VenueHomeOrDashboard />,
   staff: () => <StaffPage />,
   accounts: () => <AccountsPage />,
   billing: () => <BillingPage />,
@@ -134,6 +164,7 @@ const IMPLEMENTED_PANELS = {
   sessions: () => <SessionHistoryPage />,
   incidents: () => <IncidentsPage />,
   'service-logs': () => <ServiceLogsPage />,
+  'venue-simulator': () => <VenueSimulatorPage />,
   support: () => <SupportPage />,
   onboarding: () => <OnboardingPage onContinue={() => window.dispatchEvent(new CustomEvent('bandit:open-reservations'))} />,
 }
@@ -146,6 +177,7 @@ const MENU_ICONS = {
   config: <TuneIcon />,
   onboarding: <PlaylistAddCheckIcon />,
   reservations: <EventIcon />,
+  'live-queue': <QueueIcon />,
   'venue-hours': <CalendarMonthIcon />,
   'venue-configuration': <SettingsIcon />,
   'venue-machines': <DevicesIcon />,
@@ -162,6 +194,7 @@ const MENU_ICONS = {
   support: <SupportAgentIcon />,
   network: <WifiIcon />,
   media: <MovieIcon />,
+  'media-catalog': <VideoLibraryIcon />,
   'media-uploads': <CloudUploadIcon />,
   'session-recordings': <VideoLibraryIcon />,
   billing: <PaymentsIcon />,
@@ -177,6 +210,7 @@ const MENU_ICONS = {
   integrations: <ApiIcon />,
   branding: <PaletteIcon />,
   'service-logs': <ReportProblemIcon />,
+  'venue-simulator': <ScienceIcon />,
   audit: <FactCheckIcon />,
 }
 
@@ -194,11 +228,9 @@ const ITEMS_BY_ID = Object.fromEntries(
   ]),
 )
 
-const MENU_GROUPS = buildMenuGroups(ITEMS_BY_ID)
-
-function TabPanel({ children, isActive, noPadding = false, scrollable = false }) {
+function TabPanel({ children, isActive, noPadding = false, scrollable = false, fill = false }) {
   return (
-    <div role="tabpanel" hidden={!isActive} style={{ height: '100%' }}>
+    <div role="tabpanel" hidden={!isActive} style={{ height: '100%', minHeight: 0 }}>
       {isActive && (
         <Box
           sx={{
@@ -207,58 +239,254 @@ function TabPanel({ children, isActive, noPadding = false, scrollable = false })
             pl: noPadding ? 0 : 1,
             pr: noPadding ? 0 : 2,
             height: '100%',
-            overflowY: scrollable ? 'auto' : 'visible',
+            minHeight: 0,
+            minWidth: 0,
+            width: '100%',
+            overflowY: fill ? 'hidden' : (scrollable ? 'auto' : 'visible'),
             overflowX: 'hidden',
             boxSizing: 'border-box',
+            display: fill ? 'flex' : 'block',
+            flexDirection: fill ? 'column' : undefined,
           }}
-          tabIndex={scrollable ? 0 : undefined}
+          tabIndex={scrollable && !fill ? 0 : undefined}
         >
-          {children}
+          {fill ? (
+            <Box sx={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, width: '100%', display: 'flex', flexDirection: 'column' }}>
+              {children}
+            </Box>
+          ) : children}
         </Box>
       )}
     </div>
   )
 }
 
+function ConsoleNav({
+  groups,
+  expandedGroups,
+  activeTab,
+  onToggleGroup,
+  onSelect,
+  fleetVenuePickRequired,
+  menuVenueId,
+  comfortable = false,
+}) {
+  return (
+    <>
+      {fleetVenuePickRequired && !menuVenueId ? <SidebarVenuePrompt /> : null}
+      {fleetVenuePickRequired && !menuVenueId ? (
+        <Box sx={{ px: 1, pb: 1 }}>
+          <HeaderVenueSelect forceVisible />
+        </Box>
+      ) : null}
+      {groups.filter((group) => group.items.some((item) => item.implemented !== false)).map((group, groupIndex, shown) => {
+        const items = group.items
+        const expanded = expandedGroups.has(group.id)
+        const canToggle = items.length > 0
+        return (
+          <Box key={group.id} data-testid={`menu-group-${group.id}`}>
+            <ListItemButton
+              onClick={() => canToggle && onToggleGroup(group.id)}
+              disabled={!canToggle}
+              sx={{
+                mx: 1,
+                mt: groupIndex === 0 ? 1.5 : 0.5,
+                borderRadius: 1,
+                py: 0.75,
+                minHeight: comfortable ? 48 : undefined,
+              }}
+              data-testid={`menu-group-toggle-${group.id}`}
+              aria-expanded={expanded}
+            >
+              <ListItemText
+                primary={group.label}
+                primaryTypographyProps={{
+                  variant: 'overline',
+                  sx: {
+                    color: 'text.secondary',
+                    letterSpacing: 1,
+                    fontWeight: 700,
+                    lineHeight: 1.5,
+                  },
+                }}
+              />
+              {canToggle ? (expanded ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />) : null}
+            </ListItemButton>
+            <Collapse in={expanded} timeout="auto" unmountOnExit>
+              <List dense={!comfortable} component="div" role="group" aria-label={group.label} sx={{ pt: 0, pb: 0.5 }}>
+                {items.filter((item) => item.implemented !== false).map((item) => {
+                  const notImplemented = item.implemented === false
+                  const phaseLabel = notImplemented ? item.phase || 'Soon' : null
+                  return (
+                    <ListItemButton
+                      key={item.id}
+                      selected={!notImplemented && activeTab === item.id}
+                      aria-current={!notImplemented && activeTab === item.id ? 'page' : undefined}
+                      disabled={notImplemented}
+                      onClick={() => onSelect(item.id)}
+                      sx={{ mx: 1, borderRadius: 1, pl: 2.5, minHeight: comfortable ? 48 : undefined }}
+                      data-testid={`menu-${item.id}`}
+                      data-implemented={notImplemented ? 'false' : 'true'}
+                    >
+                      <ListItemIcon sx={{ minWidth: 36 }}>
+                        {notImplemented ? <LockOutlinedIcon fontSize="small" /> : item.icon}
+                      </ListItemIcon>
+                      <ListItemText
+                        primary={item.label}
+                        primaryTypographyProps={notImplemented ? { variant: 'body2', noWrap: true } : undefined}
+                      />
+                      {phaseLabel && (
+                        <Chip
+                          size="small"
+                          variant="outlined"
+                          label={phaseLabel}
+                          title={`Coming soon · ${phaseLabel}`}
+                          sx={{ height: 18, fontSize: '0.6rem', ml: 0.5 }}
+                        />
+                      )}
+                    </ListItemButton>
+                  )
+                })}
+              </List>
+            </Collapse>
+            {groupIndex < shown.length - 1 && <Divider sx={{ mt: 0.5 }} />}
+          </Box>
+        )
+      })}
+    </>
+  )
+}
+
 export default function Dashboard() {
   const [activeTab, setActiveTab] = useState('venue')
+  const [inviteToken, setInviteToken] = useState(() => captureStaffInvite())
 
   const handleSessionStarted = useCallback(() => {
+    try {
+      window.sessionStorage.setItem('bandit.pendingMachineView', '1')
+    } catch {
+      // Opening the machine view is still handled by the page that started the session.
+    }
+    window.dispatchEvent(new CustomEvent('bandit:session-started'))
     setActiveTab('venue')
   }, [])
 
   return (
     <PlayerSessionProvider deviceOnline={false} onSessionStarted={handleSessionStarted}>
-      <DashboardView
-        deviceOnline={null}
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-      />
+      <MediaSelectionProvider>
+        <DashboardView
+          deviceOnline={null}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          inviteToken={inviteToken}
+          onInviteDone={() => setInviteToken('')}
+        />
+      </MediaSelectionProvider>
     </PlayerSessionProvider>
   )
 }
 
-function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
-  // FR-SW-AUTH-011: changing tenant remounts the page so it reloads in the new scope.
-  const [scopeKey, setScopeKey] = useState('home')
-  const handleScopeChange = useCallback((tenant) => setScopeKey(tenant || 'home'), [])
+function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onInviteDone }) {
+  const theme = useTheme()
+  const mobileNav = useMediaQuery(theme.breakpoints.down('md'), { noSsr: true })
+  const [navOpen, setNavOpen] = useState(false)
+  // FR-SW-UI-014: in the cloud console nothing is requested until the customer and venue are both set.
+  const [scopeReady, setScopeReady] = useState(!isCloudDeployment())
+  const markScopeReady = useCallback((ready) => {
+    if (isCloudDeployment()) setScopeReady(ready)
+  }, [])
   const { accessToken, cloudAuthToken, idToken, user, logout, refreshAccessToken, login } = useAuth()
   const offline = useOfflineSession()
   const { sessionActive } = usePlayerSession()
+  const { active: mediaSelectionActive, closeMediaSelection } = useMediaSelection()
   useEffect(() => { clearPageError() }, [activeTab])
   const [treadmillState, setTreadmillState] = useState(null)
   const [safetyActionBusy, setSafetyActionBusy] = useState(false)
   const [safetyStopLatched, setSafetyStopLatched] = useState(false)
+  const [safetyStopConfirmOpen, setSafetyStopConfirmOpen] = useState(false)
   const [safetyActionPending, setSafetyActionPending] = useState(null)
   const [expandedGroups, setExpandedGroups] = useState(() => initialExpandedGroupIds())
   const [menuVenueId, setMenuVenueId] = useState('')
+  const [menuPolicyProfile, setMenuPolicyProfile] = useState('booking')
+  const [dayPass, setDayPass] = useState(null)
+  const [accountOpen, setAccountOpen] = useState(false)
+  const [headerProfile, setHeaderProfile] = useState(null)
+  const [menuMachineCount, setMenuMachineCount] = useState(null)
   const staffGroups = useMemo(() => extractGroupsFromUser(user), [user])
   const fleetVenuePickRequired = fleetVenueGated(staffGroups)
 
-  const visibleMenuGroups = useMemo(
-    () => (user ? filterMenuGroups(MENU_GROUPS, user, { venueId: menuVenueId }) : MENU_GROUPS),
-    [user, menuVenueId],
-  )
+  useEffect(() => {
+    if (menuPolicyProfile !== 'theme_park' || !menuVenueId) {
+      setDayPass(null)
+      return undefined
+    }
+    let cancel = false
+    const load = () => {
+      getDispatchQueue(menuVenueId).then((res) => {
+        if (!cancel) setDayPass(res.data?.queue?.dayPass || null)
+      })
+    }
+    load()
+    const timer = window.setInterval(load, 10000)
+    return () => {
+      cancel = true
+      window.clearInterval(timer)
+    }
+  }, [menuPolicyProfile, menuVenueId])
+
+  const visibleMenuGroups = useMemo(() => {
+    const keepOrgFleet = user ? keepOrgFleetOnHome(user) : false
+    const groups = buildMenuGroups(ITEMS_BY_ID, {
+      policyProfile: menuPolicyProfile,
+      keepOrgFleet,
+      machineCount: menuMachineCount,
+    })
+    const shaped = user
+      ? filterMenuGroups(groups, user, {
+        venueId: menuVenueId,
+        policyProfile: menuPolicyProfile,
+      })
+      : groups
+    if (menuPolicyProfile !== 'home') return shaped
+    return shaped.map((group) => ({
+      ...group,
+      items: group.items.map((item) => ({
+        ...item,
+        icon: homeMenuIcon(item.id) || item.icon,
+      })),
+    }))
+  }, [user, menuVenueId, menuPolicyProfile])
+
+  useEffect(() => {
+    if (menuPolicyProfile !== 'home') return
+    setExpandedGroups(new Set([MENU_GROUP.ORGANIZATION, MENU_GROUP.VENUE]))
+  }, [menuPolicyProfile])
+  useEffect(() => {
+    const managesStaff = staffGroups.some((group) =>
+      group === 'bandit-cloud-admin' || group === 'bandit-account-owner' || group === 'bandit-venue-admin')
+    const seesCatalog = Boolean(user && getAllowedMenuIds(user, {
+      venueId: menuVenueId,
+      policyProfile: menuPolicyProfile,
+    }).includes('media-catalog'))
+    if (managesStaff || seesCatalog) {
+      setExpandedGroups((prev) => {
+        if (prev.has(MENU_GROUP.ORGANIZATION)) return prev
+        const next = new Set(prev)
+        next.add(MENU_GROUP.ORGANIZATION)
+        return next
+      })
+      return
+    }
+    const onLiveQueue = menuPolicyProfile === 'theme_park' && (activeTab === 'venue' || activeTab === 'live-queue')
+    const onReservationDesk = (menuPolicyProfile === 'booking' || !menuPolicyProfile) && (activeTab === 'venue' || activeTab === 'reservations')
+    if (!onLiveQueue && !onReservationDesk) return
+    setExpandedGroups((prev) => {
+      if (!prev.has(MENU_GROUP.ORGANIZATION)) return prev
+      const next = new Set(prev)
+      next.delete(MENU_GROUP.ORGANIZATION)
+      return next
+    })
+  }, [menuPolicyProfile, activeTab, staffGroups, user, menuVenueId])
   const allItems = useMemo(
     () => visibleMenuGroups.flatMap((group) => group.items),
     [visibleMenuGroups],
@@ -293,11 +521,14 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
     (itemId) => {
       const item = allItems.find((entry) => entry.id === itemId)
       if (!item || item.implemented === false) return
+      if (mediaSelectionActive) closeMediaSelection()
+      setAccountOpen(false)
       const groupId = findGroupIdForItem(visibleMenuGroups, itemId)
       expandGroup(groupId)
       setActiveTab(itemId)
+      setNavOpen(false)
     },
-    [allItems, expandGroup, setActiveTab, visibleMenuGroups],
+    [allItems, expandGroup, setActiveTab, visibleMenuGroups, mediaSelectionActive, closeMediaSelection],
   )
 
   useEffect(() => {
@@ -320,10 +551,23 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
     }
   }, [selectMenuItem])
 
-  // FR-SW-UI-018: sign-in lands on the first page of the user's primary role, once.
-  const landed = useRef(false)
+  // FR-SW-UI-018 / UI-022: land on the primary screen for role + venue mode.
+  // Re-run when the selected venue's policy profile changes (e.g. home → My Treadmill).
+  const landedFor = useRef('')
+  const openScreen = useRef(activeTab)
+  openScreen.current = activeTab
   useEffect(() => {
-    if (landed.current || !user) return
+    if (!user || !scopeReady) return
+    // Another venue of the same kind keeps the screen that is open.
+    const landKey = `${menuVenueId ? 'venue' : ''}:${menuPolicyProfile}`
+    if (landedFor.current === landKey) return
+    // Admin Center screens belong to the customer, so a change of venue does not close them.
+    // A local console lands once before its venue list arrives, and that first landing may still move.
+    const settled = isCloudDeployment() ? Boolean(landedFor.current) : landedFor.current.startsWith('venue')
+    if (settled && isAdminCenterMenu(openScreen.current)) {
+      landedFor.current = landKey
+      return
+    }
     let cancelled = false
     const land = async () => {
       const extras = {}
@@ -332,13 +576,17 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
         extras.onboardingComplete = result.data?.complete === true
       }
       if (cancelled) return
-      landed.current = true
-      const id = landingMenuId(user, { ...extras, venueId: menuVenueId })
+      landedFor.current = landKey
+      const id = landingMenuId(user, {
+        ...extras,
+        venueId: menuVenueId,
+        policyProfile: menuPolicyProfile,
+      })
       if (id && id !== 'dashboard') selectMenuItem(id)
     }
     land()
     return () => { cancelled = true }
-  }, [user, selectMenuItem, menuVenueId])
+  }, [user, selectMenuItem, menuVenueId, menuPolicyProfile, scopeReady])
 
   useEffect(() => {
     if (allItems.some((item) => item.id === activeTab)) return
@@ -415,9 +663,11 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
         status: 401,
         alreadyRetried: false,
         refresh: refreshAccessToken,
-        signedIn: () => true,
+        signedIn: () => Boolean(accessToken),
+        expired: () => true,
       }).then((decision) => {
-        if (!cancelled && decision === 'sign-in') login()
+        // Timer path: refresh keeps the session; anything else returns to sign-in.
+        if (!cancelled && decision !== 'retry') login()
       })
     }, Math.max(0, exp - Date.now()))
     return () => {
@@ -425,6 +675,34 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
       window.clearTimeout(timer)
     }
   }, [accessToken, offline, refreshAccessToken, login])
+
+  useEffect(() => {
+    if (offline || !accessToken) return undefined
+    let cancelled = false
+    const look = () => {
+      getMyProfile().then((result) => {
+        if (cancelled || result.error) return
+        const next = result.data?.profile
+        const generation = next?.sessionGeneration
+        if (staffSessionIsStale(generation)) login()
+        else if (next) setHeaderProfile(next)
+      })
+    }
+    look()
+    const timer = window.setInterval(look, 30000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [accessToken, offline, login])
+
+  useEffect(() => {
+    const onProfile = (event) => {
+      if (event.detail) setHeaderProfile(event.detail)
+    }
+    window.addEventListener('bandit:profile-updated', onProfile)
+    return () => window.removeEventListener('bandit:profile-updated', onProfile)
+  }, [])
 
   useEffect(() => {
     if (!deviceOnline) {
@@ -463,6 +741,7 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
 
   const handleSafetyStop = async () => {
     if (!canSafetyStop) return
+    setSafetyStopConfirmOpen(false)
     setSafetyActionBusy(true)
     const { error } = await triggerSafetyStop()
     if (!error) {
@@ -498,7 +777,12 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
     safetyButtonLabel = 'Starting...'
   }
 
-  const handleSafetyAction = showSafetyStart ? handleSafetyStart : handleSafetyStop
+  const handleSafetyAction = showSafetyStart
+    ? handleSafetyStart
+    : () => {
+      if (!canSafetyStop) return
+      setSafetyStopConfirmOpen(true)
+    }
 
   return (
     <VenueProvider
@@ -506,12 +790,47 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
       groups={staffGroups}
       deviceOnline={deviceOnline === true}
     >
-    <VenueScopeSync onVenueId={setMenuVenueId} />
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
+    <ConsoleChrome
+      adminCenter={isAdminCenterMenu(activeTab)}
+      onOpenAccounts={() => setActiveTab('accounts')}
+    >
+    <VenueScopeSync onVenueId={setMenuVenueId} onPolicyProfile={setMenuPolicyProfile} onMachineCount={setMenuMachineCount} onReady={markScopeReady} />
+    <Box sx={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', ...SHELL_HEIGHT }}>
       <AppBar position="static" elevation={0} sx={{ flexShrink: 0 }}>
-        <Toolbar sx={{ gap: 1 }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, lg: 2 }, flexGrow: 1, minWidth: 0 }}>
-            <img src="/BanditLogo.svg" alt="Bandit Logo" style={{ height: '48px', width: 'auto' }} />
+        <Toolbar
+          sx={{
+            gap: { xs: 0.75, md: 1 },
+            minHeight: { xs: 56, md: 64 },
+            pl: { xs: 1, md: 2 },
+            pr: { xs: 1.5, md: 3 },
+            flexWrap: 'wrap',
+          }}
+        >
+          <IconButton
+            color="inherit"
+            edge="start"
+            aria-label="Open menu"
+            aria-controls="console-nav"
+            aria-expanded={navOpen}
+            onClick={() => setNavOpen(true)}
+            data-testid="console-nav-toggle"
+            sx={{
+              display: { xs: 'inline-flex', md: 'none' },
+              width: 44,
+              height: 44,
+              mr: 0.25,
+              flexShrink: 0,
+            }}
+          >
+            <MenuIcon />
+          </IconButton>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 1, lg: 2 }, flexGrow: { xs: 1, md: 0 }, minWidth: 0 }}>
+            <Box
+              component="img"
+              src="/BanditLogo.svg"
+              alt="Bandit Logo"
+              sx={{ height: { xs: 36, md: 48 }, width: 'auto', flexShrink: 0 }}
+            />
             <Typography
               variant="h4"
               component="div"
@@ -521,31 +840,37 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
                 letterSpacing: '1px',
                 textShadow: '2px 2px 4px rgba(0, 0, 0, 0.5)',
                 whiteSpace: 'nowrap',
-                fontSize: { xs: '1.35rem', lg: '2.125rem' },
+                display: { xs: 'none', xl: 'block' },
+                fontSize: { xl: '1.5rem' },
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
               }}
             >
               BANDIT ARENA
             </Typography>
-            <Chip
-              icon={<CloudQueueIcon />}
-              size="small"
-              label="Unified Console"
-              variant="outlined"
-              sx={{ display: { xs: 'none', lg: 'inline-flex' } }}
-            />
-            {deviceOnline === false && (
-              <Chip
-                size="small"
-                color="default"
-                variant="outlined"
-                label="Local offline"
-                data-testid="header-local-offline"
-                sx={{ opacity: 0.9 }}
-              />
-            )}
           </Box>
+          <Box sx={{ flexGrow: 1, minWidth: 0 }} />
           {user && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0, minWidth: 0 }}>
+              {menuPolicyProfile === 'theme_park' && dayPass?.label ? (
+                <Chip
+                  size="small"
+                  color={dayPass.tone === 'success' ? 'success' : (dayPass.tone === 'warning' ? 'warning' : 'error')}
+                  label={dayPass.label}
+                  data-testid="header-day-pass"
+                  sx={{ display: { xs: 'none', lg: 'inline-flex' }, fontWeight: 700, flexShrink: 0 }}
+                />
+              ) : null}
+              {deviceOnline === false && (
+                <Chip
+                  size="small"
+                  color="default"
+                  variant="outlined"
+                  label="Local offline"
+                  data-testid="header-local-offline"
+                  sx={{ opacity: 0.9, flexShrink: 0, display: { xs: 'none', lg: 'inline-flex' } }}
+                />
+              )}
               {showDeviceChrome && (
                 <Button
                   variant="contained"
@@ -561,26 +886,72 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
                   {safetyButtonLabel}
                 </Button>
               )}
-              {isCloudDeployment() && <ScopeSwitcher onChange={handleScopeChange} />}
-              {isCloudDeployment() && (
-                <HeaderVenueSelect forceVisible={fleetVenuePickRequired && staffGroups.length > 0} />
-              )}
-              <Typography variant="body2" sx={{ opacity: 0.8, display: { xs: 'none', md: 'block' } }}>
-                {user.username}
-              </Typography>
+              <Link
+                component="button"
+                type="button"
+                underline="always"
+                color="inherit"
+                data-testid="header-my-profile"
+                onClick={() => setAccountOpen(true)}
+                sx={{
+                  opacity: 0.95,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 1,
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  lineHeight: 1.4,
+                  minWidth: 0,
+                  flexShrink: 0,
+                }}
+              >
+                <ProfileAvatar
+                  size={32}
+                  src={headerProfile?.avatarThumbnailUrl || headerProfile?.avatarStandardUrl || ''}
+                  name={headerProfile?.name}
+                  username={user.username}
+                  testId="header-avatar"
+                />
+                <Box
+                  component="span"
+                  sx={{
+                    display: { xs: 'none', lg: 'inline' },
+                    maxWidth: 120,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {user.username}
+                </Box>
+              </Link>
               <Button
                 color="inherit"
                 size="small"
                 startIcon={<LogoutIcon />}
                 onClick={logout}
                 data-testid="sign-out"
-                sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                sx={{ whiteSpace: 'nowrap', flexShrink: 0, mr: 0.5 }}
               >
-                Sign out
+                Sign-out
               </Button>
             </Box>
           )}
         </Toolbar>
+        {isCloudDeployment() ? (
+          <Box
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1,
+              px: { xs: 1, md: 2 },
+              pb: 1,
+              minWidth: 0,
+            }}
+          >
+            <HeaderScopeControl staffGroups={staffGroups} />
+          </Box>
+        ) : null}
       </AppBar>
       {showDeviceChrome && deviceOnline === true && isSafetyStopState && (
         // A stopped belt is the highest-stakes state: say so across the full width, in words.
@@ -613,115 +984,122 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
 
       {showDeviceChrome && <DeviceStatusBand deviceOnline={deviceOnline === true} />}
 
-      <Box sx={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        <Box
-          component="nav"
-          aria-label="Console"
-          sx={{
-            borderRight: 1,
-            borderColor: 'divider',
-            backgroundColor: 'background.paper',
-            width: { xs: 210, lg: 280 },
-            minWidth: { xs: 190, lg: 260 },
-            flexShrink: 0,
-            overflowY: 'auto',
-            overflowX: 'hidden',
-          }}
-        >
-          {fleetVenuePickRequired && !menuVenueId ? <SidebarVenuePrompt /> : null}
-          {fleetVenuePickRequired && !menuVenueId ? (
-            <Box sx={{ px: 1, pb: 1 }}>
-              <HeaderVenueSelect forceVisible />
+      <Box sx={{ display: 'flex', flex: 1, minHeight: 0, minWidth: 0 }}>
+        {mobileNav ? (
+          <Drawer
+            variant="temporary"
+            anchor="left"
+            open={navOpen}
+            onClose={() => setNavOpen(false)}
+            ModalProps={{ keepMounted: false }}
+            PaperProps={{
+              id: 'console-nav',
+              component: 'nav',
+              'aria-label': 'Console',
+              sx: {
+                width: 'min(20rem, calc(100vw - 3rem))',
+                maxWidth: '100%',
+                height: '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                bgcolor: 'background.paper',
+                backgroundImage: 'none',
+              },
+            }}
+          >
+            <Box
+              sx={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                pl: 2,
+                pr: 0.5,
+                minHeight: 56,
+                flexShrink: 0,
+              }}
+            >
+              <Typography component="h2" sx={{ fontWeight: 700, fontSize: '1rem' }}>
+                Menu
+              </Typography>
+              <IconButton
+                aria-label="Close menu"
+                onClick={() => setNavOpen(false)}
+                data-testid="console-nav-close"
+                sx={{ width: 44, height: 44 }}
+              >
+                <CloseIcon />
+              </IconButton>
             </Box>
-          ) : null}
-          {visibleMenuGroups.map((group, groupIndex) => {
-            const items = group.items
-            const expanded = expandedGroups.has(group.id)
-            const canToggle = items.length > 0
-            return (
-              <Box key={group.id} data-testid={`menu-group-${group.id}`}>
-                <ListItemButton
-                  onClick={() => canToggle && toggleGroup(group.id)}
-                  disabled={!canToggle}
-                  sx={{
-                    mx: 1,
-                    mt: groupIndex === 0 ? 1.5 : 0.5,
-                    borderRadius: 1,
-                    py: 0.75,
-                  }}
-                  data-testid={`menu-group-toggle-${group.id}`}
-                  aria-expanded={expanded}
-                >
-                  <ListItemText
-                    primary={group.label}
-                    primaryTypographyProps={{
-                      variant: 'overline',
-                      sx: {
-                        color: 'text.secondary',
-                        letterSpacing: 1,
-                        fontWeight: 700,
-                        lineHeight: 1.5,
-                      },
-                    }}
-                  />
-                  {canToggle ? (expanded ? <ExpandLess fontSize="small" /> : <ExpandMore fontSize="small" />) : null}
-                </ListItemButton>
-                <Collapse in={expanded} timeout="auto" unmountOnExit>
-                  <List dense component="div" role="group" aria-label={group.label} sx={{ pt: 0, pb: 0.5 }}>
-                    {items.map((item) => {
-                      const notImplemented = item.implemented === false
-                      // Roadmap leaves stay visible (FR-SW-UI-009) but take one quiet line, not two.
-                      const phaseLabel = notImplemented ? item.phase || 'Soon' : null
-                      return (
-                        <ListItemButton
-                          key={item.id}
-                          selected={!notImplemented && activeTab === item.id}
-                          aria-current={!notImplemented && activeTab === item.id ? "page" : undefined}
-                          disabled={notImplemented}
-                          onClick={() => selectMenuItem(item.id)}
-                          sx={{ mx: 1, borderRadius: 1, pl: 2.5 }}
-                          data-testid={`menu-${item.id}`}
-                          data-implemented={notImplemented ? 'false' : 'true'}
-                        >
-                          <ListItemIcon sx={{ minWidth: 36 }}>
-                            {notImplemented ? <LockOutlinedIcon fontSize="small" /> : item.icon}
-                          </ListItemIcon>
-                          <ListItemText
-                            primary={item.label}
-                            primaryTypographyProps={notImplemented ? { variant: 'body2', noWrap: true } : undefined}
-                          />
-                          {phaseLabel && (
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={phaseLabel}
-                              title={`Coming soon · ${phaseLabel}`}
-                              sx={{ height: 18, fontSize: '0.6rem', ml: 0.5 }}
-                            />
-                          )}
-                        </ListItemButton>
-                      )
-                    })}
-                  </List>
-                </Collapse>
-                {groupIndex < visibleMenuGroups.length - 1 && <Divider sx={{ mt: 0.5 }} />}
-              </Box>
-            )
-          })}
-        </Box>
+            <Divider />
+            <Box sx={{ overflowY: 'auto', flex: 1, minHeight: 0 }}>
+              <ConsoleNav
+                groups={visibleMenuGroups}
+                expandedGroups={expandedGroups}
+                activeTab={activeTab}
+                onToggleGroup={toggleGroup}
+                onSelect={selectMenuItem}
+                fleetVenuePickRequired={fleetVenuePickRequired}
+                menuVenueId={menuVenueId}
+                comfortable
+              />
+            </Box>
+          </Drawer>
+        ) : (
+          <Box
+            component="nav"
+            id="console-nav"
+            aria-label="Console"
+            sx={{
+              borderRight: 1,
+              borderColor: 'divider',
+              backgroundColor: 'background.paper',
+              ...NAV_RAIL_SX,
+              overflowY: 'auto',
+              overflowX: 'hidden',
+            }}
+          >
+            <ConsoleNav
+              groups={visibleMenuGroups}
+              expandedGroups={expandedGroups}
+              activeTab={activeTab}
+              onToggleGroup={toggleGroup}
+              onSelect={selectMenuItem}
+              fleetVenuePickRequired={fleetVenuePickRequired}
+              menuVenueId={menuVenueId}
+            />
+          </Box>
+        )}
 
-        <Box component="main" id="main" sx={{ flexGrow: 1, py: 0, minHeight: 0, overflow: 'hidden' }}>
+        <Box component="main" id="main" sx={{ ...MAIN_STAGE_SX, py: 0 }}>
           <Typography component="h1" sx={visuallyHidden}>Bandit Arena Console</Typography>
           <TabPanel
             isActive
-            noPadding={activeItem?.id === 'dashboard'}
-            scrollable={activeItem?.id !== 'dashboard'}
+            noPadding={
+              mediaSelectionActive
+              || activeItem?.id === 'dashboard'
+              || (menuPolicyProfile === 'home' && activeItem?.id === 'venue')
+            }
+            scrollable={
+              !mediaSelectionActive
+              && activeItem?.id !== 'dashboard'
+              && !(menuPolicyProfile === 'home' && activeItem?.id === 'venue')
+            }
+            fill={
+              mediaSelectionActive
+              || (menuPolicyProfile === 'home' && activeItem?.id === 'venue')
+            }
           >
-            <ConsoleErrorBoundary key={activeItem?.id || 'panel'}>
-              {isDeviceTab && deviceOnline === false ? (
+            <ConsoleErrorBoundary key={mediaSelectionActive ? 'media-selection' : (activeItem?.id || 'panel')}>
+              {accountOpen ? (
+                <MyProfilePage onBack={() => setAccountOpen(false)} />
+              ) : mediaSelectionActive ? (
+                <MediaSelectionFlow />
+              ) : isDeviceTab && deviceOnline === false ? (
                 <DeviceOfflinePanel />
+              ) : inviteToken ? (
+                <AcceptStaffInvite token={inviteToken} onDone={onInviteDone} />
               ) : (
-                <VenueScopedPanel scopeKey={scopeKey}>
+                <VenueScopedPanel everyCustomer={activeItem?.id === 'accounts'}>
                   {typeof activeItem?.panel === 'function'
                     ? activeItem.panel({ treadmillState })
                     : (
@@ -738,8 +1116,9 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
 
       <Box
         component="footer"
+        data-testid="console-footer"
         sx={{
-          py: 2,
+          py: { xs: 1, md: 1.5 },
           px: 2,
           flexShrink: 0,
           backgroundColor: 'background.paper',
@@ -751,14 +1130,59 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab }) {
           Bandit VR Treadmill System © {new Date().getFullYear()}
         </Typography>
       </Box>
+      <SafetyStopConfirmDialog
+        open={safetyStopConfirmOpen}
+        scope="machine"
+        targetLabel="this machine"
+        confirming={safetyActionBusy}
+        onCancel={() => setSafetyStopConfirmOpen(false)}
+        onConfirm={handleSafetyStop}
+      />
     </Box>
+    </ConsoleChrome>
     </VenueProvider>
   )
 }
 
-function VenueScopedPanel({ scopeKey, children }) {
+function homeMenuIcon(id) {
+  if (id === 'venue') return <PlaceIcon />
+  if (id === 'venue-machines') return <DevicesIcon />
+  if (id === 'users') return <GroupIcon />
+  if (id === 'incidents') return <AssignmentLateIcon />
+  if (id === 'venue-configuration') return <SettingsIcon />
+  if (id === 'usage') return <DashboardIcon />
+  if (id === 'onboarding') return <PersonIcon />
+  if (id === 'billing') return <BadgeIcon />
+  return null
+}
+
+function VenueHomeOrDashboard() {
   const venueCtx = useVenue()
-  return <React.Fragment key={`${scopeKey}:${venueCtx?.venueId || 'venue'}`}>{children}</React.Fragment>
+  const home = venueCtx?.venue?.policyProfile === 'home' || venueCtx?.venue?.siteKind === 'home'
+  return home ? <HomeTreadmillPage /> : <VenueDashboardPage />
+}
+
+/**
+ * A change of customer or venue opens the page afresh, so it never mixes two scopes. The screen that lists
+ * every customer does not depend on the open one, and keeps its place.
+ */
+function VenueScopedPanel({ everyCustomer = false, children }) {
+  const venueCtx = useVenue()
+  if (isCloudDeployment() && !venueCtx?.ready) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', p: 6 }} data-testid="scope-loading">
+        <CircularProgress aria-label="Opening your venue" />
+      </Box>
+    )
+  }
+  return (
+    <Box
+      key={everyCustomer ? 'every-customer' : `${venueCtx?.operatorId || 'home'}:${venueCtx?.venueId || 'venue'}`}
+      sx={{ height: '100%', minHeight: 0, minWidth: 0, width: '100%', display: 'flex', flexDirection: 'column' }}
+    >
+      {children}
+    </Box>
+  )
 }
 
 function readOperatorIdFromJwt(token) {

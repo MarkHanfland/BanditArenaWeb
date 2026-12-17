@@ -1,9 +1,12 @@
 import { expect, test } from '@playwright/test';
+import { mockConsoleApis } from '../helpers/mockApis';
 import { getTestAdministratorUser } from '../helpers/testCredentials';
 
 test('login form validates required fields and allows sign in', async ({ page }) => {
   const operator = getTestAdministratorUser('operator');
 
+  // Without a cloud the first refused request ends the session before Sign out is clicked.
+  await mockConsoleApis(page);
   await page.goto('/?e2eAuthBypass=true');
 
   await expect(page.getByRole('heading', { name: 'Bandit Arena Login' })).toBeVisible();
@@ -18,7 +21,7 @@ test('login form validates required fields and allows sign in', async ({ page })
 
   await page.getByTestId('login-submit').click();
 
-  await expect(page.getByText('BANDIT ARENA', { exact: true })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Bandit Logo' })).toBeVisible();
   await expect(page.getByTestId('menu-venue')).toBeVisible();
   await expect(page.getByTestId('sign-out')).toBeVisible();
 

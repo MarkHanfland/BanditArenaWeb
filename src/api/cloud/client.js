@@ -73,6 +73,48 @@ export function setActiveTenant(operatorId) {
 
 
 
+/**
+
+ * Which operator account each opened venue is in. A page that is still loading when the console moves to
+
+ * another customer keeps asking about its own venue, so that request goes to the venue's own account.
+
+ */
+
+const _venueTenant = new Map()
+
+
+
+export function setAccountVenues(operatorId, venueIds) {
+
+  for (const venueId of venueIds) _venueTenant.set(venueId, operatorId || null)
+
+}
+
+
+
+export function forgetAccountVenues() {
+
+  _venueTenant.clear()
+
+}
+
+
+
+function tenantFor(config) {
+
+  if (config.tenant !== undefined) return config.tenant
+
+  const inPath = /^\/venues\/([^/?]+)/.exec(config.url || '')
+
+  const venueId = inPath ? decodeURIComponent(inPath[1]) : config.params?.venueId
+
+  return _venueTenant.has(venueId) ? _venueTenant.get(venueId) : _activeTenant
+
+}
+
+
+
 export function getActiveTenant() {
 
   return _activeTenant
@@ -119,9 +161,13 @@ cloudApi.interceptors.request.use((config) => {
 
   }
 
-  if (_activeTenant) {
+  // One call may name its own operator account (null for the caller's own), so it can be read or changed
+  // without moving the whole console to it.
+  const tenant = tenantFor(config)
 
-    config.headers['x-bandit-tenant'] = _activeTenant
+  if (tenant) {
+
+    config.headers['x-bandit-tenant'] = tenant
 
   } else {
 
@@ -148,6 +194,8 @@ attachSessionRecovery(cloudApi, {
   expired: () => sessionNeedsSignIn(_authToken),
 
   onSignIn: () => {
+
+    clearCloudAuthToken()
 
     if (_loginCallback) _loginCallback()
 
@@ -211,6 +259,8 @@ async function request(promiseFactory) {
 
       error: correlationId ? `${message} Reference: ${correlationId}` : message,
 
+      code: error.response?.data?.code || null,
+
       correlationId,
 
     }
@@ -223,9 +273,12 @@ async function request(promiseFactory) {
 
 /** FR-SW-AUTH-011: the caller's role bindings and tenants, for the scope switcher. */
 
-export async function getMyRoleBindings() {
+/** `tenant` runs one call in a named operator account: an operatorId, or null for the caller's own. */
+const inAccount = (options) => (options?.tenant === undefined ? undefined : { tenant: options.tenant })
 
-  return request(() => cloudApi.get('/role-bindings/me'))
+export async function getMyRoleBindings(options) {
+
+  return request(() => cloudApi.get('/role-bindings/me', inAccount(options)))
 
 }
 
@@ -256,9 +309,8 @@ export async function setPublicEnrollment(enabled) {
 
 
 export async function listUsers() {
-
-  return request(() => cloudApi.get('/users'))
-
+  // Household roster poll: gateway blips must not Cognito-refresh or raise the page banner.
+  return request(() => cloudApi.get('/users', { gatewaySignIn: false, reportPageError: false }))
 }
 
 
@@ -301,6 +353,18 @@ export async function listMedia() {
 
 }
 
+/** Public browse catalog for booking / media selection (titles + rating aggregates). */
+export async function listBrowseExperiences() {
+  return request(() => cloudApi.get('/booking/experiences'))
+}
+
+/** Verified session reviews for a title (newest 30, no player identity). */
+export async function listMediaReviews(mediaId) {
+  return request(() => cloudApi.get(
+    `/booking/experiences/${encodeURIComponent(mediaId)}/reviews`,
+  ))
+}
+
 
 
 export async function publishMedia(payload) {
@@ -315,6 +379,17 @@ export async function updateMedia(mediaId, payload) {
 
   return request(() => cloudApi.patch(`/media/${mediaId}`, payload))
 
+}
+
+export async function patchMediaStatus(mediaId, catalogStatus) {
+  return request(() => cloudApi.patch(`/media/${encodeURIComponent(mediaId)}/status`, { catalogStatus }))
+}
+
+export async function putFeaturedMedia(venueId, mediaIds) {
+  return request(() => cloudApi.put(
+    `/venues/${encodeURIComponent(venueId)}/featured-media`,
+    { mediaIds },
+  ))
 }
 
 
@@ -481,8 +556,13 @@ export async function closeSession(sessionId, payload = {}) {
   return request(() => cloudApi.post(`/sessions/${sessionId}/close`, payload))
 }
 
+export async function switchSessionTitle(sessionId, payload = {}) {
+  return request(() => cloudApi.post(`/sessions/${sessionId}/title`, payload))
+}
+
 export async function getSession(sessionId) {
-  return request(() => cloudApi.get(`/sessions/${sessionId}`))
+  // Machine dashboard enrichment: a slow/missing timeline must not Cognito sign-out.
+  return request(() => cloudApi.get(`/sessions/${sessionId}`, { gatewaySignIn: false }))
 }
 
 export async function getSessionMetrics(sessionId) {
@@ -493,8 +573,14 @@ export async function getSessionSafetyEvents(sessionId) {
   return request(() => cloudApi.get(`/sessions/${sessionId}/safety-events`))
 }
 
-export async function getSessionTimeline(sessionId) {
-  return request(() => cloudApi.get(`/sessions/${sessionId}/timeline`))
+export async function getSessionTimeline(sessionId, options = {}) {
+  // Polled by DashboardStatusBar / UserTab; compact skips dense speed series (API 502s).
+  // Gateway timeouts stay signed in.
+  const params = options.compact === false ? undefined : { view: 'compact' }
+  return request(() => cloudApi.get(`/sessions/${sessionId}/timeline`, {
+    params,
+    gatewaySignIn: false,
+  }))
 }
 
 export async function exportSession(sessionId, format = 'json') {
@@ -627,8 +713,36 @@ export async function getVenueAvailability(venueId, date) {
 }
 
 /** Titles in this venue's library. Front Desk reads this; the tenant media list needs a venue admin. */
-export async function listVenueMediaLibrary(venueId) {
-  return request(() => cloudApi.get(`/venues/${encodeURIComponent(venueId)}/media-library`))
+export async function listVenueMediaLibrary(venueId, params = {}) {
+  return request(() => cloudApi.get(`/venues/${encodeURIComponent(venueId)}/media-library`, {
+    params: {
+      ...(params.deviceId ? { deviceId: params.deviceId } : {}),
+      ...(params.audience ? { audience: params.audience } : {}),
+    },
+  }))
+}
+
+/** Patch VenueMedia menu controls (enabled, pin, price). */
+export async function addVenueMedia(venueId, mediaId, payload = {}) {
+  return request(() => cloudApi.put(
+    `/venues/${encodeURIComponent(venueId)}/media-library/${encodeURIComponent(mediaId)}`,
+    payload,
+  ))
+}
+
+/** Replace the venues permitted to run a title. One audit record on success. */
+export async function putMediaVenues(orgId, mediaId, venueIds) {
+  return request(() => cloudApi.put(
+    `/orgs/${encodeURIComponent(orgId)}/media/${encodeURIComponent(mediaId)}/venues`,
+    { venueIds },
+  ))
+}
+
+export async function patchVenueMediaLibrary(venueId, mediaId, payload) {
+  return request(() => cloudApi.patch(
+    `/venues/${encodeURIComponent(venueId)}/media-library/${encodeURIComponent(mediaId)}`,
+    payload,
+  ))
 }
 
 
@@ -657,6 +771,11 @@ export async function bookReservation(payload) {
 
   return request(() => cloudApi.post('/reservations', payload))
 
+}
+
+/** Point the lobby tablet at this reservation. Returns the tablet link and the guest's prep link. */
+export async function sendLobbyHandoff(venueId, payload = {}) {
+  return request(() => cloudApi.post(`/venues/${encodeURIComponent(venueId)}/lobby-handoff`, payload))
 }
 
 
@@ -790,25 +909,25 @@ export async function getVenue(venueId) {
   return request(() => cloudApi.get(`/venues/${encodeURIComponent(venueId)}`))
 }
 
-export async function listVenues() {
+export async function listVenues(options) {
 
-  return request(() => cloudApi.get('/venues'))
-
-}
-
-
-
-export async function createVenue(payload) {
-
-  return request(() => cloudApi.post('/venues', payload))
+  return request(() => cloudApi.get('/venues', inAccount(options)))
 
 }
 
 
 
-export async function patchVenue(venueId, payload) {
+export async function createVenue(payload, options) {
 
-  return request(() => cloudApi.patch(`/venues/${venueId}`, payload))
+  return request(() => cloudApi.post('/venues', payload, inAccount(options)))
+
+}
+
+
+
+export async function patchVenue(venueId, payload, options) {
+
+  return request(() => cloudApi.patch(`/venues/${venueId}`, payload, inAccount(options)))
 
 }
 
@@ -819,10 +938,175 @@ export async function sendMachineCommand(venueId, instanceId, payload) {
   ))
 }
 
+export async function getLatestDeviceTelemetry(instanceId) {
+  return request(() => cloudApi.get(`/devices/${encodeURIComponent(instanceId)}/telemetry/latest`))
+}
+
 export async function getMachineLive(venueId, instanceId) {
   return request(() => cloudApi.get(
     `/venues/${encodeURIComponent(venueId)}/devices/${encodeURIComponent(instanceId)}/live`,
   ))
+}
+
+export async function getDispatchQueue(venueId) {
+  // The browser was replaying an empty queue from before the machines existed.
+  // A new query each poll misses that stored response.
+  return request(() => cloudApi.get(`/venues/${encodeURIComponent(venueId)}/dispatch-queue`, {
+    params: { _: Date.now() },
+    headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+  }))
+}
+
+export async function addDispatchEntry(venueId, payload) {
+  return request(() => cloudApi.post(`/venues/${encodeURIComponent(venueId)}/dispatch-queue/entries`, payload))
+}
+
+export async function pauseDispatchQueue(venueId, payload = {}) {
+  return request(() => cloudApi.post(`/venues/${encodeURIComponent(venueId)}/dispatch-queue/pause`, payload))
+}
+
+export async function callNextRider(venueId, payload = {}) {
+  return request(() => cloudApi.post(`/venues/${encodeURIComponent(venueId)}/dispatch-queue/call-next`, payload))
+}
+
+export async function updateDispatchEntry(venueId, entryId, payload) {
+  return request(() => cloudApi.patch(
+    `/venues/${encodeURIComponent(venueId)}/dispatch-queue/entries/${encodeURIComponent(entryId)}`,
+    payload,
+  ))
+}
+
+export async function removeDispatchEntry(venueId, entryId) {
+  return request(() => cloudApi.delete(
+    `/venues/${encodeURIComponent(venueId)}/dispatch-queue/entries/${encodeURIComponent(entryId)}`,
+  ))
+}
+
+export async function dropPartyRider(venueId, entryId, payload = {}) {
+  return request(() => cloudApi.post(
+    `/venues/${encodeURIComponent(venueId)}/dispatch-queue/entries/${encodeURIComponent(entryId)}/drop`,
+    payload,
+  ))
+}
+
+export async function reassignPartyBay(venueId, entryId, payload = {}) {
+  return request(() => cloudApi.post(
+    `/venues/${encodeURIComponent(venueId)}/dispatch-queue/entries/${encodeURIComponent(entryId)}/reassign`,
+    payload,
+  ))
+}
+
+export async function stopAllDispatchMachines(venueId) {
+  return request(() => cloudApi.post(
+    `/venues/${encodeURIComponent(venueId)}/dispatch-queue/stop-all`,
+    {},
+  ))
+}
+
+export async function dispatchMachine(venueId, instanceId, payload = {}) {
+  return request(() => cloudApi.post(
+    `/venues/${encodeURIComponent(venueId)}/machines/${encodeURIComponent(instanceId)}/dispatch`,
+    payload,
+  ))
+}
+
+export async function setMachineDispatchState(venueId, instanceId, payload) {
+  return request(() => cloudApi.post(
+    `/venues/${encodeURIComponent(venueId)}/machines/${encodeURIComponent(instanceId)}/dispatch/state`,
+    payload,
+  ))
+}
+
+export async function endMachineCycle(venueId, instanceId, payload = {}) {
+  return request(() => cloudApi.post(
+    `/venues/${encodeURIComponent(venueId)}/machines/${encodeURIComponent(instanceId)}/dispatch/end-cycle`,
+    payload,
+  ))
+}
+
+export async function getTrainingBoard(venueId) {
+  return request(() => cloudApi.get(`/venues/${encodeURIComponent(venueId)}/training-board`))
+}
+
+export async function listCohorts() {
+  return request(() => cloudApi.get('/cohorts'))
+}
+
+export async function createCohort(payload = {}) {
+  return request(() => cloudApi.post('/cohorts', payload))
+}
+
+export async function getCohort(cohortId) {
+  return request(() => cloudApi.get(`/cohorts/${encodeURIComponent(cohortId)}`))
+}
+
+export async function listVenueSimulatorScenarios() {
+  return request(() => cloudApi.get('/venue-simulator/scenarios'))
+}
+
+export async function listVenueSimulatorConfigs() {
+  return request(() => cloudApi.get('/venue-simulator/configs'))
+}
+
+export async function saveVenueSimulatorConfig(payload = {}) {
+  return request(() => cloudApi.post('/venue-simulator/configs', payload))
+}
+
+export async function deleteVenueSimulatorConfig(configId) {
+  return request(() => cloudApi.delete(`/venue-simulator/configs/${encodeURIComponent(configId)}`))
+}
+
+export async function listVenueSimulatorRuns() {
+  return request(() => cloudApi.get('/venue-simulator/runs'))
+}
+
+export async function getVenueSimulatorRun(runId) {
+  return request(() => cloudApi.get(`/venue-simulator/runs/${encodeURIComponent(runId)}`))
+}
+
+/**
+ * API Gateway REST cuts the integration at 29 s, so waiting 60 s only hid a 504 behind a
+ * long spinner. Fail just inside the gateway's own limit instead.
+ */
+const SIMULATOR_TIMEOUT_MS = 28000
+
+export async function startVenueSimulatorRun(payload = {}) {
+  return request(() => cloudApi.post('/venue-simulator/runs', payload, { timeout: SIMULATOR_TIMEOUT_MS }))
+}
+
+export async function tickVenueSimulatorRun(runId, payload = {}) {
+  return request(() => cloudApi.post(`/venue-simulator/runs/${encodeURIComponent(runId)}/tick`, payload, { timeout: SIMULATOR_TIMEOUT_MS }))
+}
+
+export async function controlVenueSimulatorRun(runId, payload = {}) {
+  return request(() => cloudApi.post(`/venue-simulator/runs/${encodeURIComponent(runId)}/control`, payload, { timeout: SIMULATOR_TIMEOUT_MS }))
+}
+
+export async function injectVenueSimulatorEvent(runId, payload = {}) {
+  return request(() => cloudApi.post(`/venue-simulator/runs/${encodeURIComponent(runId)}/inject`, payload, { timeout: SIMULATOR_TIMEOUT_MS }))
+}
+
+export async function stopVenueSimulatorRun(runId, payload = {}) {
+  return request(() => cloudApi.post(`/venue-simulator/runs/${encodeURIComponent(runId)}/stop`, payload, { timeout: SIMULATOR_TIMEOUT_MS }))
+}
+
+export async function resetVenueSimulatorRun(runId) {
+  return request(() => cloudApi.post(`/venue-simulator/runs/${encodeURIComponent(runId)}/reset`, {}, { timeout: SIMULATOR_TIMEOUT_MS }))
+}
+
+/**
+ * Reset a run to completion. A large run holds more records than one request can remove
+ * inside the gateway cap, so the server answers `complete: false` with what is left and
+ * expects to be called again.
+ */
+export async function resetVenueSimulatorRunFully(runId, { maxCalls = 20 } = {}) {
+  let last = null
+  for (let i = 0; i < maxCalls; i += 1) {
+    last = await resetVenueSimulatorRun(runId)
+    if (last.error) return last
+    if (last.data?.complete !== false) return last
+  }
+  return { ...last, data: { ...(last.data || {}), exhausted: true } }
 }
 
 
@@ -835,17 +1119,22 @@ export async function setDevicePublicBooking(instanceId, publicBooking) {
 
 
 
-export async function deactivateVenue(venueId) {
+export async function deactivateVenue(venueId, options) {
 
-  return request(() => cloudApi.delete(`/venues/${venueId}`))
+  return request(() => cloudApi.delete(`/venues/${venueId}`, inAccount(options)))
 
 }
 
 
 
-export async function listOperators() {
+/** FR-SW-SVC-003: what deactivating a customer, an operator account, or a venue reaches. */
+export async function getDeactivationImpact(kind, id, options) {
+  return request(() => cloudApi.get(`/${kind}/${encodeURIComponent(id)}/deactivation-impact`, inAccount(options)))
+}
 
-  return request(() => cloudApi.get('/operators'))
+export async function listOperators(options) {
+
+  return request(() => cloudApi.get('/operators', inAccount(options)))
 
 }
 
@@ -927,6 +1216,151 @@ export async function unassignVenueRole(venueId, assignmentId) {
 
   return request(() => cloudApi.delete(`/venues/${venueId}/roles/${assignmentId}`))
 
+}
+
+
+
+export async function listRoleBindings() {
+
+  return request(() => cloudApi.get('/role-bindings'))
+
+}
+
+
+
+export async function grantRoleBinding(payload) {
+
+  return request(() => cloudApi.post('/role-bindings', payload))
+
+}
+
+
+
+export async function revokeRoleBinding(bindingId) {
+
+  return request(() => cloudApi.delete(`/role-bindings/${encodeURIComponent(bindingId)}`))
+
+}
+
+
+
+export async function listStaffInvitations() {
+
+  return request(() => cloudApi.get('/staff-invitations'))
+
+}
+
+
+
+export async function createStaffInvitation(payload, options) {
+
+  return request(() => cloudApi.post('/staff-invitations', payload, inAccount(options)))
+
+}
+
+
+
+export async function revokeStaffInvitation(inviteId) {
+
+  return request(() => cloudApi.delete(`/staff-invitations/${encodeURIComponent(inviteId)}`))
+
+}
+
+
+
+export async function resendStaffInvitation(inviteId) {
+  return request(() => cloudApi.post(`/staff-invitations/${encodeURIComponent(inviteId)}/resend`, {}))
+}
+
+export async function acceptStaffInvitation(token) {
+
+  return request(() => cloudApi.post('/staff-invitations/accept', { token }))
+
+}
+
+
+
+export async function disableStaff(principal, payload = {}) {
+
+  return request(() => cloudApi.post(`/staff/${encodeURIComponent(principal)}/disable`, payload))
+
+}
+
+
+
+export async function suspendStaff(principal) {
+
+  return request(() => cloudApi.post(`/staff/${encodeURIComponent(principal)}/suspend`, {}))
+
+}
+
+
+
+export async function enableStaff(principal) {
+
+  return request(() => cloudApi.post(`/staff/${encodeURIComponent(principal)}/enable`, {}))
+
+}
+
+export async function listAccessReviews() {
+  return request(() => cloudApi.get('/access-reviews'))
+}
+
+/** Cloud Administrator: the latest review of every operator account. */
+export async function getAccessReviewCompletion() {
+  return request(() => cloudApi.get('/access-reviews/completion'))
+}
+
+export async function getAccessReview(reviewId) {
+  return request(() => cloudApi.get(`/access-reviews/${encodeURIComponent(reviewId)}`))
+}
+
+export async function openAccessReview() {
+  return request(() => cloudApi.post('/access-reviews', {}))
+}
+
+/** decision is 'confirm' or 'remove'. */
+export async function decideAccessReviewItem(reviewId, bindingId, decision) {
+  return request(() => cloudApi.post(
+    `/access-reviews/${encodeURIComponent(reviewId)}/items/${encodeURIComponent(bindingId)}`,
+    { decision },
+  ))
+}
+
+export async function restoreOperator(operatorId) {
+  return request(() => cloudApi.post(`/admin/operators/${encodeURIComponent(operatorId)}/restore`, {}))
+}
+
+export async function getMyProfile() {
+  return request(() => cloudApi.get('/users/me'))
+}
+
+export async function patchMyProfile(body) {
+  return request(() => cloudApi.patch('/users/me', body))
+}
+
+export async function verifyMyEmail(body) {
+  return request(() => cloudApi.post('/users/me/email/verify', body))
+}
+
+export async function changeMyPassword(body) {
+  return request(() => cloudApi.post('/users/me/password', body))
+}
+
+export async function changeMyProvider(body) {
+  return request(() => cloudApi.post('/users/me/providers', body))
+}
+
+export async function signOutMyOtherSessions() {
+  return request(() => cloudApi.post('/users/me/sessions/sign-out', {}))
+}
+
+export async function setMyAvatar(image) {
+  return request(() => cloudApi.post('/users/me/avatar', { image }))
+}
+
+export async function clearMyAvatar() {
+  return request(() => cloudApi.delete('/users/me/avatar'))
 }
 
 

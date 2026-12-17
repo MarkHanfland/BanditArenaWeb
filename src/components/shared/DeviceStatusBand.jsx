@@ -236,18 +236,21 @@ export default function DeviceStatusBand({ deviceOnline = true }) {
         data-testid="device-status-bar"
         sx={{
           borderRadius: 0,
-          px: 2,
-          py: 1.25,
+          px: { xs: 1, md: 2 },
+          py: { xs: 1, md: 1.25 },
           zIndex: 10,
           display: 'flex',
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 2.5,
+          gap: { xs: 1.25, md: 2.5 },
           flexWrap: 'wrap',
           borderBottom: 1,
           borderColor: 'divider',
           flexShrink: 0,
+          width: '100%',
+          maxWidth: '100%',
+          boxSizing: 'border-box',
           background: 'linear-gradient(180deg, rgba(30,35,40,1) 0%, rgba(24,28,32,1) 100%)',
         }}
       >
@@ -255,10 +258,11 @@ export default function DeviceStatusBand({ deviceOnline = true }) {
         sx={{
           display: 'flex',
           alignItems: 'center',
-          gap: 2.5,
+          gap: { xs: 1.25, md: 2.5 },
           flexWrap: 'wrap',
           flex: 1,
           minWidth: 0,
+          maxWidth: '100%',
         }}
       >
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>

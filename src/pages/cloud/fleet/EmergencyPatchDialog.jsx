@@ -18,7 +18,7 @@ import { PATCH_SCOPE, planEmergencyPatch } from './emergencyPatch'
 const SCOPE_LABEL = {
   [PATCH_SCOPE.DEVICE]: 'This device',
   [PATCH_SCOPE.VENUE]: 'This venue',
-  [PATCH_SCOPE.TENANT]: 'Every device in the tenant',
+  [PATCH_SCOPE.TENANT]: 'Every machine of this customer',
 }
 
 export default function EmergencyPatchDialog({
@@ -120,7 +120,7 @@ export default function EmergencyPatchDialog({
                   inputProps={{ 'data-testid': 'emergency-patch-fleet-confirm' }}
                 />
               }
-              label="Patch every device in the tenant"
+              label="Patch every machine of this customer"
             />
           )}
           {scope === PATCH_SCOPE.TENANT && !fleetScopeConfirmed && (

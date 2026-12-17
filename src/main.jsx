@@ -3,6 +3,9 @@ import ReactDOM from 'react-dom/client'
 import { ThemeProvider, createTheme, CssBaseline } from '@mui/material'
 import App from './App'
 import { isCloudDeployment, isLocalWebDev } from './config/runtime'
+import { captureStaffInvite } from './pages/cloud/staffInvite'
+
+captureStaffInvite()
 
 const DEFAULT_OAUTH_SCOPES = ['openid', 'profile', 'email']
 
@@ -102,6 +105,38 @@ const darkTheme = createTheme({
     h6: { color: '#e0e0e0', fontWeight: 600 },
   },
   components: {
+    MuiCssBaseline: {
+      styleOverrides: {
+        html: {
+          height: '100%',
+          // Prefer dynamic viewport height so mobile browser chrome does not clip the shell.
+          maxHeight: '100dvh',
+        },
+        body: {
+          height: '100%',
+          maxHeight: '100dvh',
+          margin: 0,
+          overflow: 'hidden',
+        },
+        '#root': {
+          height: '100%',
+          maxHeight: '100dvh',
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        },
+        '.description-panel': {
+          display: 'block',
+          marginTop: '4px !important',
+          marginBottom: 0,
+          fontStyle: 'italic',
+          fontSize: '0.875rem',
+          lineHeight: 1.35,
+          color: '#b0bec5',
+        },
+      },
+    },
     MuiCard: {
       styleOverrides: {
         root: {

@@ -23,6 +23,7 @@ import PageScaffold from '../../components/shared/PageScaffold'
 import { useAuth } from '../../auth/useAuth'
 import { cloudCapabilities } from '../../auth/rolePermissions'
 import { createIncident, listIncidents, releaseIncidentHold } from '../../api/cloud'
+import { useVenue } from '../../session/VenueContext'
 
 function formatWhen(iso) {
   if (!iso) return '—'
@@ -33,6 +34,8 @@ function formatWhen(iso) {
 
 export default function IncidentsPage() {
   const { user } = useAuth()
+  const venueCtx = useVenue()
+  const homeMode = venueCtx?.venue?.policyProfile === 'home' || venueCtx?.venue?.siteKind === 'home'
   const caps = cloudCapabilities(user)
   const canList = caps.venueAdmin
   const canFile = caps.frontDesk
@@ -114,7 +117,7 @@ export default function IncidentsPage() {
 
   return (
     <PageScaffold
-      title="Safety incidents"
+      title={homeMode ? 'Safety Incidents' : 'Safety incidents'}
       description="File a report linked to a session or treadmill. An injury notifies Bandit safety and places a legal hold so the evidence is not deleted."
       category="Operations"
     >

@@ -39,13 +39,16 @@ attachSessionRecovery(deviceApi, {
   signedIn: () => Boolean(_authToken),
   expired: () => sessionNeedsSignIn(_authToken),
   onSignIn: () => {
+    clearAuthToken()
     if (_loginCallback) _loginCallback()
   },
   applyAuthorization: (config) => {
     config.headers.Authorization = `Bearer ${_authToken}`
   },
   // A stopped Bandit Arena process is "Local offline", not a console failure.
+  // Dashboard polls /telemetry/current at 10 Hz; network/CORS failures must not Cognito sign-out.
   reportErrors: false,
+  gatewaySignIn: false,
 })
 
 export default deviceApi

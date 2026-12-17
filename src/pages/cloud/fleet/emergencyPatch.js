@@ -50,7 +50,7 @@ export function planEmergencyPatch({
       return {
         send: false,
         status: 400,
-        error: 'A patch of every device in the tenant requires a second confirmation of fleet scope',
+        error: 'A patch of every machine needs a second confirmation',
       }
     }
     return {

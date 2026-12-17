@@ -6,9 +6,10 @@ import {
   TextField,
 } from '@mui/material'
 import { usePlayerSession } from '../../session/PlayerSessionContext'
+import { useVenue } from '../../session/VenueContext'
+import { useMediaSelection } from '../../session/MediaSelectionContext'
 import { playerDisplayName } from '../../session/playerSelectUtils'
 import PlayerSelectDialog from './PlayerSelectDialog'
-import MediaSelectDialog from './MediaSelectDialog'
 
 /** Matches the TREAD direction arrow on the dashboard canvas. */
 export const TREAD_GREEN = '#00d4aa'
@@ -82,8 +83,9 @@ export default function PlayerSessionControls({
     handleStart,
     handleEnd,
   } = usePlayerSession()
+  const venueCtx = useVenue()
+  const { openMediaSelection } = useMediaSelection()
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [mediaPickerOpen, setMediaPickerOpen] = useState(false)
 
   const selectTestId = compact ? 'header-player-select' : 'player-select'
   const mediaTestId = compact ? 'header-media-select' : 'media-select'
@@ -178,8 +180,9 @@ export default function PlayerSessionControls({
               style: { cursor: sessionActive ? 'default' : 'pointer' },
             }}
             sx={{
-              minWidth: compact ? 150 : undefined,
-              width: compact ? 165 : undefined,
+              minWidth: compact ? { xs: 120, md: 150 } : undefined,
+              width: compact ? { xs: 132, md: 165 } : undefined,
+              maxWidth: compact ? '100%' : undefined,
               ...compactFieldSx,
               '& .MuiInputBase-root': {
                 cursor: sessionActive ? 'default' : 'pointer',
@@ -199,9 +202,15 @@ export default function PlayerSessionControls({
                 : undefined
             }
             onClick={() => {
-              if (!sessionActive) {
-                setMediaPickerOpen(true)
-              }
+              if (sessionActive) return
+              openMediaSelection({
+                media: mediaOptions,
+                selectedMediaId,
+                venueName: venueCtx?.venue?.name || '',
+                policyProfile: venueCtx?.venue?.policyProfile || 'booking',
+                testIdPrefix: mediaDialogTestId,
+                onSelect: (item) => setSelectedMediaId(item.mediaId),
+              })
             }}
             disabled={sessionActive}
             InputProps={{
@@ -212,8 +221,9 @@ export default function PlayerSessionControls({
               style: { cursor: sessionActive ? 'default' : 'pointer' },
             }}
             sx={{
-              minWidth: compact ? 270 : undefined,
-              width: compact ? 300 : undefined,
+              minWidth: compact ? { xs: 160, md: 220 } : undefined,
+              width: compact ? { xs: 180, md: 260, lg: 300 } : undefined,
+              maxWidth: compact ? '100%' : undefined,
               ...compactFieldSx,
               '& .MuiInputBase-root': {
                 cursor: sessionActive ? 'default' : 'pointer',
@@ -232,16 +242,6 @@ export default function PlayerSessionControls({
           players={options}
           selected={selected}
           testIdPrefix={dialogTestId}
-        />
-      )}
-      {showPlayer && (
-        <MediaSelectDialog
-          open={mediaPickerOpen && !sessionActive}
-          onClose={() => setMediaPickerOpen(false)}
-          onSelect={(item) => setSelectedMediaId(item.mediaId)}
-          media={mediaOptions}
-          selectedMediaId={selectedMediaId}
-          testIdPrefix={mediaDialogTestId}
         />
       )}
     </>

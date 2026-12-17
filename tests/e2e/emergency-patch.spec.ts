@@ -17,7 +17,7 @@ test('tenant emergency patch is not sent until fleet scope is confirmed', async 
 
   await page.getByTestId('emergency-patch-fleet').click();
   await page.getByRole('combobox', { name: 'Scope' }).click();
-  await page.getByRole('option', { name: 'Every device in the tenant' }).click();
+  await page.getByRole('option', { name: 'Every machine of this customer' }).click();
   await page.getByTestId('emergency-patch-version').fill('1.2.2-hotfix');
   await page.getByTestId('emergency-patch-reason').fill('Critical runtime fix');
   await expect(page.getByTestId('emergency-patch-submit')).toBeDisabled();
@@ -27,7 +27,7 @@ test('tenant emergency patch is not sent until fleet scope is confirmed', async 
   await page.getByTestId('emergency-patch-fleet-confirm').check();
   await expect(page.getByTestId('emergency-patch-submit')).toBeEnabled();
   await page.getByTestId('emergency-patch-submit').click();
-  await expect(page.getByText('Emergency patch queued (Every device in the tenant)')).toBeVisible();
+  await expect(page.getByText('Emergency patch queued (Every machine of this customer)')).toBeVisible();
   expect(posts).toEqual([
     {
       targetVersion: '1.2.2-hotfix',

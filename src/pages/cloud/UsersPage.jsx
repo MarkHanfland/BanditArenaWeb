@@ -36,6 +36,7 @@ import { cloudCapabilities } from '../../auth/rolePermissions'
 import { isCloudDeployment } from '../../config/runtime'
 import { SESSION_PHASE, usePlayerSession } from '../../session/PlayerSessionContext'
 import { requestSessionHistoryForUser } from '../../nav/sessionHistoryNav'
+import { useVenue } from '../../session/VenueContext'
 
 const ENROLLMENT_ACTIONS = {
   pending: [
@@ -62,6 +63,9 @@ function enrollmentChipColor(state) {
 
 export default function UsersPage() {
   const { user: signedIn } = useAuth()
+  const venueCtx = useVenue()
+  const venueId = venueCtx?.venueId || ''
+  const homeMode = venueCtx?.venue?.policyProfile === 'home' || venueCtx?.venue?.siteKind === 'home'
   // Session history and enrollment changes need a venue admin; Front Desk enrolls and checks in.
   const venueAdmin = cloudCapabilities(signedIn).venueAdmin
   const [loading, setLoading] = useState(true)
@@ -95,17 +99,26 @@ export default function UsersPage() {
       setError(operatorRes.error || usersRes.error)
     } else {
       setOperator(operatorRes.data?.operator)
-      setUsers(usersRes.data?.users || [])
+      const allUsers = usersRes.data?.users || []
+      // Household / enrollment desk is scoped to the selected venue.
+      const atVenue = venueId
+        ? allUsers.filter((person) => !person.venueId || person.venueId === venueId)
+        : allUsers
+      setUsers(atVenue)
       setVenues(venuesRes.data?.venues || [])
       const waiting = new Set(
         (reservationsRes.data?.reservations || [])
-          .filter((slot) => slot.status === 'booked' && slot.userId)
+          .filter((slot) => (
+            slot.status === 'booked'
+            && slot.userId
+            && (!venueId || !slot.venueId || slot.venueId === venueId)
+          ))
           .map((slot) => slot.userId),
       )
       setPendingStartIds(waiting)
     }
     setLoading(false)
-  }, [])
+  }, [venueId])
 
   useEffect(() => {
     loadUsers()
@@ -129,6 +142,7 @@ export default function UsersPage() {
     const { data, error: apiError } = await createUser({
       ...newUser,
       ageAttested,
+      ...(venueId ? { venueId } : {}),
     })
     if (apiError) {
       setActionMessage(apiError)
@@ -212,18 +226,22 @@ export default function UsersPage() {
 
   return (
     <PageScaffold
-      title="Enrollment / Check-In"
+      title={homeMode ? 'Household Players' : 'Enrollment / Check-In'}
       category="Operations"
-      description={onDevice
-        ? 'Enroll Player accounts here. Start a run from the header: pick a Player and Start. Age 8+ is attested when the account is created.'
-        : 'Enrollment state and safety profiles for Player accounts. Sessions are started at the treadmill.'}
+      description={homeMode
+        ? 'Family profiles and guardian consent for this household. Sessions are started at the treadmill.'
+        : (onDevice
+          ? 'Enroll Player accounts here. Start a run from the header: pick a Player and Start. Age 8+ is attested when the account is created.'
+          : 'Enrollment state and safety profiles for Player accounts. Sessions are started at the treadmill.')}
     >
       {operator && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Operator: {operator.name}
-          {venues.length > 0
-            ? ` · Venues: ${venues.map((v) => v.name || v.venueId).join(', ')}`
-            : ''}
+          {venueCtx?.venue
+            ? ` · ${homeMode ? 'Household' : 'Venue'}: ${venueCtx.venue.name || venueId}`
+            : (venues.length > 0
+              ? ` · Venues: ${venues.map((v) => v.name || v.venueId).join(', ')}`
+              : '')}
         </Typography>
       )}
       {loading && <CircularProgress size={24} />}
@@ -233,7 +251,7 @@ export default function UsersPage() {
         <Stack spacing={2}>
           <Box>
             <Button variant="contained" onClick={() => setAddOpen(true)} data-testid="add-user">
-              Add User
+              {homeMode ? 'Add Household Player' : 'Add User'}
             </Button>
           </Box>
           <Table size="small">
@@ -342,34 +360,51 @@ export default function UsersPage() {
       </Dialog>
 
       <Dialog open={addOpen} onClose={() => setAddOpen(false)} maxWidth="xs" fullWidth>
-        <DialogTitle>Add User</DialogTitle>
+        <DialogTitle>{homeMode ? 'Add Household Player' : 'Add User'}</DialogTitle>
         <DialogContent>
-          <Stack spacing={2} sx={{ pt: 1 }}>
-            <TextField
-              label="Name"
-              fullWidth
-              value={newUser.name}
-              onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
-              inputProps={{ 'data-testid': 'add-user-name' }}
-            />
-            <TextField
-              label="Email"
-              fullWidth
-              value={newUser.email}
-              onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
-              inputProps={{ 'data-testid': 'add-user-email' }}
-            />
-            <FormControlLabel
-              control={
-                <Checkbox
-                  checked={ageAttested}
-                  onChange={(e) => setAgeAttested(e.target.checked)}
-                  inputProps={{ 'data-testid': 'add-user-age' }}
-                />
-              }
-              label="Player is age 8 or older"
-            />
-          </Stack>
+          {/*
+            Keep browser autofill off: Media's content-package object keys were
+            leaking into this Name field as unrelated suggestions/tooltips.
+          */}
+          <Box
+            component="form"
+            autoComplete="off"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (newUser.name.trim() && ageAttested) handleAddUser()
+            }}
+          >
+            <Stack spacing={2} sx={{ pt: 1 }}>
+              <TextField
+                label="Name"
+                fullWidth
+                name="household-player-name"
+                autoComplete="off"
+                value={newUser.name}
+                onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
+                inputProps={{ 'data-testid': 'add-user-name', autoComplete: 'off' }}
+              />
+              <TextField
+                label="Email"
+                fullWidth
+                name="household-player-email"
+                autoComplete="off"
+                value={newUser.email}
+                onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
+                inputProps={{ 'data-testid': 'add-user-email', autoComplete: 'off' }}
+              />
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={ageAttested}
+                    onChange={(e) => setAgeAttested(e.target.checked)}
+                    inputProps={{ 'data-testid': 'add-user-age' }}
+                  />
+                }
+                label="Player is age 8 or older"
+              />
+            </Stack>
+          </Box>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setAddOpen(false)}>Cancel</Button>

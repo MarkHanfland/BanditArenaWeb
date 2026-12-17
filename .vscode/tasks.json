@@ -1,0 +1,50 @@
+{
+	// BanditArenaWeb — Vite console. Device pages need bandit_arena.exe on :9724.
+	// Copying dist/ into Arena build output is BanditArena: Build REST + Web UI, not Deploy.
+	"version": "2.0.0",
+	"options": { "cwd": "${workspaceFolder}" },
+	"tasks": [
+		{
+			"label": "BanditArenaWeb: Start local",
+			"detail": "scripts/Start-Local.ps1 — Vite at http://localhost:5173. Creates .env from example if missing. Device → :9724. Cloud → /api proxy.",
+			"type": "process",
+			"command": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"${workspaceFolder}/scripts/Start-Local.ps1"
+			],
+			"isBackground": true,
+			"problemMatcher": {
+				"owner": "vite",
+				"pattern": { "regexp": "." },
+				"background": {
+					"activeOnStart": true,
+					"beginsPattern": ".",
+					"endsPattern": "(Local:\\s+http://localhost:5173|ready in \\d+ ms)"
+				}
+			},
+			"presentation": {
+				"reveal": "always",
+				"panel": "dedicated"
+			}
+		},
+		{
+			"label": "BanditArenaWeb: Deploy",
+			"detail": "scripts/Deploy.ps1 — deploy the production console. Not the Arena build/bin/.../web copy.",
+			"type": "process",
+			"command": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+			"args": [
+				"-NoProfile",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-File",
+				"${workspaceFolder}/scripts/Deploy.ps1"
+			],
+			"group": "build",
+			"problemMatcher": []
+		}
+	]
+}

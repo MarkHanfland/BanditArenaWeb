@@ -24,7 +24,7 @@ test.describe('remote safety stop lives on the venue dashboard', () => {
   test('the local safety banner is not the venue control', async ({ page }) => {
     await mockConsoleApis(page);
     await signInAs(page, 'venueAdmin');
-    await expect(page.getByRole('heading', { name: 'Venue dashboard' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Venue Dashboard' })).toBeVisible();
     await expect(page.getByTestId('safety-stop-banner')).toHaveCount(0);
     await expect(page.getByTestId('safety-control')).toHaveCount(0);
   });
@@ -70,13 +70,13 @@ test.describe('customer billing roles land on their own invoices', () => {
 // FR-SW-UI-018 role journeys: given this role, when it signs in, it lands on this page, sees these
 // controls, and does not see those.
 const JOURNEYS = [
-  { role: 'frontDesk', lands: 'menu-reservations', heading: 'Reservations', sees: ['menu-venue', 'menu-reservations', 'menu-users', 'menu-incidents'], hidden: ['menu-venue-hours', 'menu-staff', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
+  { role: 'frontDesk', lands: 'menu-venue', heading: 'Venue Dashboard', sees: ['menu-venue', 'menu-reservations', 'menu-users', 'menu-incidents'], hidden: ['menu-venue-hours', 'menu-staff', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
   { role: 'accountOwner', lands: 'menu-onboarding', heading: 'Onboarding', sees: ['menu-onboarding', 'menu-reservations', 'menu-venue-hours', 'menu-staff', 'menu-billing'], hidden: ['menu-fleet', 'menu-dashboard', 'menu-treadmill'] },
   { role: 'billingAdmin', lands: 'menu-billing', heading: 'Payments & Billing', sees: ['menu-billing'], hidden: ['menu-reservations', 'menu-fleet', 'menu-dashboard', 'menu-staff'] },
   { role: 'fleetAdmin', lands: 'menu-fleet', heading: 'Fleet', sees: ['menu-fleet'], hidden: ['menu-reservations', 'menu-staff', 'menu-dashboard', 'menu-venue-hours'] },
-  { role: 'cloudAdmin', lands: 'menu-accounts', heading: 'Customers / Operators / Venues', sees: ['menu-accounts', 'menu-venue', 'menu-billing'], hidden: ['menu-fleet', 'menu-dashboard'] },
-  { role: 'venueAdmin', lands: 'menu-venue', heading: 'Venue dashboard', sees: ['menu-venue', 'menu-reservations', 'menu-venue-hours'], hidden: ['menu-billing', 'menu-fleet', 'menu-dashboard'] },
-  { role: 'operator', lands: 'menu-venue', heading: 'Venue dashboard', sees: ['menu-venue'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
+  { role: 'cloudAdmin', lands: 'menu-venue', heading: 'Venue Dashboard', sees: ['menu-accounts', 'menu-venue', 'menu-billing'], hidden: ['menu-fleet', 'menu-dashboard'] },
+  { role: 'venueAdmin', lands: 'menu-venue', heading: 'Venue Dashboard', sees: ['menu-venue', 'menu-reservations', 'menu-venue-hours'], hidden: ['menu-billing', 'menu-fleet', 'menu-dashboard'] },
+  { role: 'operator', lands: 'menu-venue', heading: 'Venue Dashboard', sees: ['menu-venue'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
   { role: 'technician', lands: 'menu-support', heading: 'Support', sees: ['menu-support'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
 ] as const;
 
@@ -84,6 +84,7 @@ test.describe('FR-SW-UI-015 Front Desk camera scan and Operator bind code', () =
   test('Front Desk can open the camera scan for a Player pass', async ({ page }) => {
     await mockConsoleApis(page);
     await signInAs(page, 'frontDesk');
+    await page.getByTestId('menu-reservations').click();
     await expect(page.getByTestId('check-in-scan')).toBeVisible();
     await page.getByTestId('check-in-scan').click();
     await expect(page.getByTestId('pass-scan-dialog')).toBeVisible();
@@ -95,7 +96,7 @@ test.describe('FR-SW-UI-015 Front Desk camera scan and Operator bind code', () =
   test('Operator lands on the venue dashboard with a minimal venue menu', async ({ page }) => {
     await mockConsoleApis(page);
     await signInAs(page, 'operator');
-    await expect(page.getByRole('heading', { name: 'Venue dashboard' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Venue Dashboard' })).toBeVisible();
     await expect(page.getByTestId('menu-venue')).toHaveAttribute('aria-current', 'page');
     await expect(page.getByTestId('menu-reservations')).toHaveCount(0);
   });
@@ -119,12 +120,12 @@ test.describe('FR-SW-UI-018 Field Service Technician Support tickets', () => {
 test('FR-SW-UI-018: the venue dashboard names every machine and who is playing', async ({ page }) => {
   await mockConsoleApis(page);
   await signInAs(page, 'venueAdmin');
-  await expect(page.getByRole('heading', { name: 'Venue dashboard' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Venue Dashboard' })).toBeVisible();
   await expect(page.getByTestId('venue-machine-i1')).toContainText('Lab Bay 1');
-  await expect(page.getByTestId('venue-machine-i1')).toContainText('Alex Runner is playing');
+  await expect(page.getByTestId('venue-machine-i1')).toContainText('Alex Runner');
   await expect(page.getByTestId('venue-machine-i-provisioned')).toContainText('Staging Bay');
-  await expect(page.getByTestId('venue-stat-playing')).toContainText('1');
-  await page.getByTestId('venue-open-machines').click();
+  await expect(page.getByTestId('venue-stat-sessions')).toContainText('1');
+  await page.getByTestId('menu-venue-machines').click();
   await expect(page.getByRole('heading', { name: 'Machines' })).toBeVisible();
 });
 
@@ -153,13 +154,13 @@ test.describe('FR-SW-UI-016 Account Owner onboarding checklist', () => {
     await expect(page.getByTestId('onboarding-continue')).toHaveCount(0);
   });
 
-  test('a finished checklist lands the Account Owner on Reservations', async ({ page }) => {
+  test('a finished checklist lands the Account Owner on the Venue Dashboard', async ({ page }) => {
     const fixture = createCloudFixture();
     fixture.onboardingComplete = true;
     await mockConsoleApis(page, fixture);
     await signInAs(page, 'accountOwner');
-    await expect(page.getByTestId('menu-reservations')).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('heading', { name: 'Reservations', exact: true })).toBeVisible();
+    await expect(page.getByTestId('menu-venue')).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('heading', { name: 'Venue Dashboard', exact: true })).toBeVisible();
     await expandAllMenuGroups(page);
     await page.getByTestId('menu-onboarding').click();
     await expect(page.getByTestId('onboarding-complete')).toBeVisible();

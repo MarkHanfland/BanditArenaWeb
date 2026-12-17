@@ -3,9 +3,9 @@
  * Plain functions so the board can be tested without the page.
  */
 
-const ATTENTION = new Set(['stale', 'degraded', 'unhealthy', 'identity_mismatch', 'revoked'])
+import { groupColor } from './frontDesk.js'
 
-const ACTIVITY_ORDER = { playing: 0, 'checked-in': 1, booked: 2, upcoming: 3, open: 4 }
+const ATTENTION = new Set(['stale', 'degraded', 'unhealthy', 'identity_mismatch', 'revoked'])
 
 export function venueCalendarDate(now, timeZone) {
   const zone = safeZone(timeZone)
@@ -113,6 +113,116 @@ export function heardFromLabel(iso, now, timeZone) {
   return `Heard from ${formatVenueTime(iso, timeZone)}`
 }
 
+/** Seconds since lastSeen; null when unknown. */
+export function secondsSinceSeen(iso, now) {
+  const ms = Date.parse(iso || '')
+  if (!Number.isFinite(ms)) return null
+  return Math.max(0, Math.round((now.getTime() - ms) / 1000))
+}
+
+/**
+ * Live machine status pill for the booking venue dashboard (FR-SW-UI-018 / UI-022).
+ * @returns {{ key: string, label: string, tone: 'success'|'error'|'warning'|'info'|'default', detail: string, remoteStopAvailable: boolean }}
+ */
+export function machineLiveStatus(machine = {}, live = {}, now = new Date()) {
+  const lastSeen = live.lastSeen || machine.lastSeen
+  const ageSec = secondsSinceSeen(lastSeen, now)
+  const linkKnown = live.linkUp != null || live.link?.linkUp != null || machine.linkUp != null
+  const linkUp = live.linkUp === true || live.link?.linkUp === true || machine.linkUp === true
+  const linkDown = linkKnown && !linkUp
+  const state = live.treadmillState || live.link?.treadmillState || machine.treadmillState || null
+  const safetyLatched = live.safetyLatched === true || state === 'SAFETY_STOP'
+  const reportedSession = live.playerSession && typeof live.playerSession === 'object'
+    ? live.playerSession
+    : (machine.playerSession && typeof machine.playerSession === 'object' ? machine.playerSession : null)
+  const sessionServices = (live.services || machine.services || []).filter((service) => service?.lifecycle === 'session')
+  const sessionServicesDown = sessionServices.length > 0
+    && !sessionServices.some((service) => service.running === true && service.hasHeartbeat === true)
+  const operating = !sessionServicesDown && (reportedSession
+    ? reportedSession.active === true
+    : live.sessionActive === true)
+  const flagged = Boolean(machine.staffFlag || live.staffFlag)
+  if (machine.registrationPending || machine.status === 'pending_registration') {
+    return {
+      key: 'pending_registration',
+      label: 'Pending registration',
+      tone: 'warning',
+      detail: 'Waiting for the treadmill to register',
+      remoteStopAvailable: false,
+      flagged,
+    }
+  }
+  const groupLabel = machine.groupBookingId || live.groupSessionId
+    ? `Group #${String(machine.groupBookingId || live.groupSessionId).replace(/^group-?/i, 'G-')}`
+    : ''
+
+  if (safetyLatched) {
+    return {
+      key: 'safety_stop',
+      label: 'SAFETY_STOP',
+      tone: 'error',
+      detail: [live.safetyReason || machine.safetyReason || 'Safety stop latched', groupLabel].filter(Boolean).join(' · '),
+      remoteStopAvailable: false,
+      flagged,
+    }
+  }
+  // Keep OPERATING through a short link blip only when we still have a recent ping.
+  // No lastSeen + link down is Offline (stale cloud sessions must not look live).
+  if (operating && (!linkDown || (ageSec != null && ageSec <= 90))) {
+    return {
+      key: 'operating',
+      label: 'OPERATING',
+      tone: 'success',
+      detail: live.playerName || machine.playerName || '',
+      remoteStopAvailable: !linkDown,
+      flagged,
+    }
+  }
+  if (linkDown || (ageSec != null && ageSec > 90 && !linkUp)) {
+    if (ageSec == null || ageSec > 15 * 60) {
+      const when = lastSeen ? formatVenueTime(lastSeen, machine.timezone) : ''
+      return {
+        key: 'offline',
+        label: 'Offline',
+        tone: 'error',
+        detail: [
+          ageSec == null ? 'No ping' : `No ping (>${Math.max(15, Math.round(ageSec / 60))}m)`,
+          when,
+          flagged ? 'Booking flagged' : '',
+        ].filter(Boolean).join(' · '),
+        remoteStopAvailable: false,
+        flagged,
+      }
+    }
+    return {
+      key: 'link_down',
+      label: 'Link down',
+      tone: 'warning',
+      detail: `No ping (${ageSec}s) · Remote stop unavailable`,
+      remoteStopAvailable: false,
+      flagged,
+    }
+  }
+  return {
+    key: 'standby',
+    label: 'USER_STANDBY',
+    tone: 'info',
+    detail: 'Ready',
+    remoteStopAvailable: false,
+    flagged,
+  }
+}
+
+/**
+ * Home console status. A missing link is offline: do not invent USER_STANDBY.
+ */
+export function homeMachineStatus(machine, live) {
+  const payload = live || {}
+  const reported = payload.linkUp ?? payload.link?.linkUp ?? machine?.linkUp
+  const known = reported == null ? { ...payload, linkUp: false } : payload
+  return machineLiveStatus(machine || {}, known)
+}
+
 function safeZone(timeZone) {
   try {
     Intl.DateTimeFormat('en-US', { timeZone: timeZone || 'UTC' }).format(new Date())
@@ -128,9 +238,169 @@ function overlapsNow(start, end, nowMs) {
   return Number.isFinite(open) && Number.isFinite(close) && open <= nowMs && close > nowMs
 }
 
+/** The Player list gives the name; a role that may not read it gets the name with the booking. */
+function bookedName(users, item) {
+  return playerName(users, item?.userId) || item?.playerName || ''
+}
+
 function playerName(users, userId) {
   if (!userId) return ''
   return users.find((user) => user.userId === userId)?.name || ''
+}
+
+export function checkInLabel(status) {
+  if (status === 'checked_in') return 'Checked in'
+  if (status === 'booked') return 'Booked, not checked in'
+  if (status === 'no_show') return 'No-show'
+  return 'No booking'
+}
+
+const SESSION_REPORT_LAG_MS = 60 * 1000
+
+/**
+ * The machine is linked and says nobody is playing. Its published state wins over an open session
+ * record (FR-SW-UI-018), except just after a start, before its next report arrives.
+ */
+export function machineReportsIdle(machine, session, nowMs) {
+  if (machine?.linkUp !== true || !machine.treadmillState || machine.treadmillState === 'OPERATING') return false
+  if (machine.safetyLatched === true || machine.treadmillState === 'SAFETY_STOP') return false
+  const active = machine.playerSession ? machine.playerSession.active : machine.sessionActive
+  if (active !== false) return false
+  return nowMs - Date.parse(session?.startTime || '') > SESSION_REPORT_LAG_MS
+}
+
+/** Start Session is offered when the belt is ready and the booked player is checked in. */
+export function canStartSession(card, status) {
+  return status?.key === 'standby' && card?.checkInStatus === 'checked_in' && Boolean(card?.playerUserId)
+}
+
+function mediaTitle(catalog, mediaId, titleName) {
+  if (titleName) return String(titleName)
+  if (!mediaId) return ''
+  const item = (catalog || []).find((row) => row.mediaId === mediaId || row.id === mediaId)
+  return item?.title || item?.name || ''
+}
+
+function namedGroup(groups, ...ids) {
+  const id = ids.find(Boolean)
+  if (!id) return ''
+  const group = (groups || []).find((row) => row.groupId === id || row.id === id)
+  return group?.name || group?.label || ''
+}
+
+export function productShort(productId) {
+  const id = String(productId || '').toLowerCase()
+  if (id.includes('frontier')) return 'Frontier'
+  if (id.includes('pro')) return 'Pro'
+  if (id.includes('core')) return 'Core'
+  return ''
+}
+
+export function formatClock(seconds) {
+  const n = Math.max(0, Math.round(Number(seconds) || 0))
+  const m = Math.floor(n / 60)
+  const s = n % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+/** "3m 20s" for the turnover KPI. */
+export function formatTurnoverLabel(seconds) {
+  const n = Math.max(0, Math.round(Number(seconds) || 0))
+  const m = Math.floor(n / 60)
+  const s = n % 60
+  return `${m}m ${String(s).padStart(2, '0')}s`
+}
+
+export function cardPresentation(card, status) {
+  const key = status?.key || card?.liveStatus?.key
+  // A stop or a lost link is shown even while a session is open, with its reason.
+  if (key === 'safety_stop' || key === 'offline' || key === 'link_down' || key === 'pending_registration') return key
+  if (key === 'operating' || card?.activity === 'playing') return 'operating'
+  if (card?.turnover?.phase) return 'turnover'
+  return 'idle'
+}
+
+function gateStatus(machine) {
+  const gate = machine?.dispatchGate
+  if (gate && (gate.ok === false || gate.pass === false)) {
+    return { ok: false, reason: gate.reason || gate.message || gate.detail || 'Gate refused' }
+  }
+  if (machine?.safetyLatched) return { ok: false, reason: machine.safetyReason || 'Safety stop latched' }
+  return { ok: true, reason: '' }
+}
+
+function arrivalEligibility(reservation, user) {
+  const failure = String(reservation?.eligibilityFailure || '')
+  if (/waiver/i.test(failure) || user?.waiverSigned === false) return { ok: false, label: 'Not ready: Waiver unsigned' }
+  if (/guardian/i.test(failure)) return { ok: false, label: 'Not ready: Guardian consent' }
+  if (/height/i.test(failure)) return { ok: false, label: 'Not ready: Height missing' }
+  if (failure) return { ok: false, label: 'Not ready' }
+  return { ok: true, label: 'Eligible' }
+}
+
+function averageTurnoverSeconds(machines, reservations, nowMs) {
+  const samples = []
+  for (const machine of machines || []) {
+    const measured = Number(machine.lastTurnoverSeconds)
+    if (Number.isFinite(measured) && measured >= 0) samples.push(measured)
+  }
+  if (samples.length) return Math.round(samples.reduce((sum, n) => sum + n, 0) / samples.length)
+  const byMachine = new Map()
+  for (const item of reservations || []) {
+    if (item.status === 'cancelled' || item.status === 'no_show') continue
+    const list = byMachine.get(item.resourceId) || []
+    list.push(item)
+    byMachine.set(item.resourceId, list)
+  }
+  for (const list of byMachine.values()) {
+    list.sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))
+    for (let i = 0; i < list.length - 1; i += 1) {
+      const end = Date.parse(list[i].endTime)
+      const gap = (Date.parse(list[i + 1].startTime) - end) / 1000
+      if (end <= nowMs && gap >= 0 && gap <= 30 * 60) samples.push(gap)
+    }
+  }
+  if (!samples.length) return null
+  return Math.round(samples.reduce((sum, n) => sum + n, 0) / samples.length)
+}
+
+function sameGroup(item, groupId) {
+  return String(item?.groupBookingId || '') === String(groupId) || String(item?.playGroupId || '') === String(groupId)
+}
+
+function groupPlayLine(groupId, reservations, playGroups, operatingIds, sessions, nowMs, preferredName = '') {
+  if (!groupId) return ''
+  const members = (reservations || []).filter((item) => (
+    sameGroup(item, groupId)
+    && item.status !== 'cancelled'
+    && item.status !== 'no_show'
+  ))
+  if (!members.length) return ''
+  const playing = members.filter((item) => {
+    if (!operatingIds?.has(item.resourceId)) return false
+    const start = Date.parse(item.startTime || '')
+    if (!(start <= nowMs)) return false
+    const end = Date.parse(item.endTime || '')
+    if (end > nowMs) return true
+    const superseded = (reservations || []).some((other) => (
+      other !== item
+      && other.resourceId === item.resourceId
+      && other.status !== 'no_show'
+      && other.status !== 'cancelled'
+      && Date.parse(other.startTime) > start
+      && Date.parse(other.startTime) <= nowMs
+    ))
+    return !superseded
+  }).length
+  const checked = members.filter((item) => (
+    item.status === 'checked_in'
+    || (sessions || []).some((session) => session.reservationId === item.slotId && session.status === 'active')
+  )).length
+  const name = preferredName || namedGroup(playGroups, groupId) || 'Group'
+  const mediaIds = [...new Set(members.map((item) => item.mediaId).filter(Boolean))]
+  const titleLocked = mediaIds.length === 1
+  if (playing > 0) return `${name} · ${playing}/${members.length} Playing`
+  return `${name} · ${checked}/${members.length} Checked In${titleLocked ? ' · Title Locked' : ''}`
 }
 
 /**
@@ -140,6 +410,7 @@ function playerName(users, userId) {
  *   sessions?: Array<Record<string, unknown>>,
  *   users?: Array<Record<string, unknown>>,
  *   incidents?: Array<unknown>,
+ *   playGroups?: Array<Record<string, unknown>>,
  *   now: Date,
  *   timeZone?: string,
  * }} input
@@ -156,11 +427,32 @@ export function buildVenueBoard(input) {
       .filter((item) => item.resourceId === instanceId && item.status !== 'cancelled')
       .slice()
       .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))
-    const current = bookings.find((item) => item.status !== 'no_show' && overlapsNow(item.startTime, item.endTime, nowMs))
+    const overlapping = bookings.find((item) => item.status !== 'no_show' && overlapsNow(item.startTime, item.endTime, nowMs))
+    const openSession = sessions.find((item) => item.instanceId === instanceId && item.status === 'active')
+    const session = openSession && !machineReportsIdle(machine, openSession, nowMs) ? openSession : undefined
+    const linkOperating = machine.treadmillState === 'OPERATING'
+      || machine.sessionActive === true
+      || machine.playerSession?.active === true
+      || Boolean(session)
+    const started = bookings.filter((item) => item.status !== 'no_show' && Date.parse(item.startTime) <= nowMs)
     const upcoming = bookings.filter((item) => item.status !== 'no_show' && Date.parse(item.startTime) > nowMs)
-    const session = sessions.find((item) => item.instanceId === instanceId && item.status === 'active')
+    const targetSecEarly = Number(input.turnoverTargetSeconds) > 0 ? Math.round(Number(input.turnoverTargetSeconds)) : 300
+    const soon = upcoming.find((item) => Date.parse(item.startTime) - nowMs <= targetSecEarly * 1000)
+    const bySession = session?.reservationId
+      ? bookings.find((item) => item.slotId === session.reservationId)
+      : null
+    const current = overlapping || bySession || (linkOperating ? (started[started.length - 1] || soon || null) : null) || null
     const sessionName = playerName(users, session?.userId)
-    const bookingName = playerName(users, current?.userId)
+    const bookingName = bookedName(users, current)
+    const who = sessionName || bookingName || machine.playerName || ''
+    const mediaId = current?.mediaId || session?.mediaId || null
+    const groupLabel = current?.groupName || session?.groupName || namedGroup(
+      input.playGroups,
+      session?.playGroupId,
+      session?.groupBookingId,
+      current?.playGroupId,
+      current?.groupBookingId,
+    )
     let activity = 'open'
     if (session) activity = 'playing'
     else if (current?.status === 'checked_in') activity = 'checked-in'
@@ -168,39 +460,300 @@ export function buildVenueBoard(input) {
     else if (upcoming.length) activity = 'upcoming'
     const healthState = String(machine.healthState || 'unknown')
     const next = upcoming[0] || null
-    const nextName = playerName(users, next?.userId)
+    const nextName = bookedName(users, next)
+    const previous = bookings.filter((item) => item.status !== 'no_show' && Date.parse(item.endTime) <= nowMs).at(-1) || null
+    const flaggedBooking = bookings.some((item) => item.staffFlag)
+      || Boolean(current?.staffFlag)
+      || Boolean(machine.staffFlag)
+    const liveHint = {
+      linkUp: machine.linkUp,
+      treadmillState: machine.treadmillState || null,
+      safetyLatched: machine.safetyLatched === true,
+      sessionActive: machine.playerSession
+        ? machine.playerSession.active === true
+        : (machine.sessionActive === true || Boolean(session)),
+      playerSession: machine.playerSession || null,
+      lastSeen: machine.lastSeen,
+      playerName: who || null,
+      groupSessionId: session?.groupSessionId || current?.groupBookingId || null,
+      staffFlag: flaggedBooking ? (current?.staffFlag || machine.staffFlag || 'flagged') : null,
+      safetyReason: machine.safetyReason || null,
+    }
+    const liveStatus = machineLiveStatus(
+      { ...machine, timezone: timeZone, groupBookingId: current?.groupBookingId || machine.groupBookingId },
+      liveHint,
+      input.now,
+    )
+    const targetSec = Number(input.turnoverTargetSeconds) > 0 ? Math.round(Number(input.turnoverTargetSeconds)) : 300
+    const operatingNow = liveStatus.key === 'operating' || activity === 'playing'
+    let turnover = null
+    if (!operatingNow && liveStatus.key === 'standby') {
+      const unloadAt = Date.parse(machine.unloadStartedAt || '')
+      const incoming = current?.status === 'checked_in' ? current : (next?.status === 'checked_in' ? next : null)
+      if (Number.isFinite(unloadAt) && nowMs >= unloadAt && nowMs - unloadAt <= targetSec * 3 * 1000) {
+        turnover = { phase: 'unloading', startedAt: new Date(unloadAt).toISOString(), targetSec }
+      } else if (previous) {
+        const elapsedMs = nowMs - Date.parse(previous.endTime)
+        if (elapsedMs >= 0 && elapsedMs <= targetSec * 1000) {
+          turnover = { phase: 'unloading', startedAt: previous.endTime, targetSec }
+        }
+      }
+      if (!turnover && incoming) {
+        const start = Date.parse(incoming.startTime)
+        const windowStart = start - targetSec * 1000
+        if (nowMs >= windowStart && nowMs < Date.parse(incoming.endTime)) {
+          turnover = {
+            phase: 'loading',
+            startedAt: new Date(windowStart).toISOString(),
+            targetSec,
+            incomingName: bookedName(users, incoming),
+          }
+        }
+      }
+    }
+    const gate = gateStatus(machine)
+    const holdMs = (Number(input.holdMinutes) > 0 ? Number(input.holdMinutes) : 10) * 60 * 1000
+    const noshowSoon = bookings.some((item) => {
+      const start = Date.parse(item.startTime)
+      return item.status === 'booked' && nowMs >= start && nowMs <= start + holdMs
+    })
+    const ineligible = [current, next].some((item) => item && !arrivalEligibility(item, users.find((user) => user.userId === item.userId)).ok)
+    const alertKeys = [
+      liveStatus.key === 'safety_stop' ? 'safety_stop' : '',
+      liveStatus.key === 'link_down' ? 'link_down' : '',
+      liveStatus.key === 'offline' ? 'offline' : '',
+      gate.ok === false ? 'gate' : '',
+      noshowSoon ? 'noshow' : '',
+      ineligible ? 'ineligible' : '',
+    ].filter(Boolean)
+    const groupId = current?.groupBookingId || current?.playGroupId
+      || session?.groupBookingId || session?.playGroupId
+      || next?.groupBookingId || next?.playGroupId
+      || ''
     return {
       instanceId,
       displayName: String(machine.displayName || instanceId),
-      localApiUrl: String(machine.localApiUrl || ''),
       status: String(machine.status || ''),
       healthState,
-      needsAttention: ATTENTION.has(healthState),
+      needsAttention: ATTENTION.has(healthState)
+        || liveStatus.key === 'safety_stop'
+        || liveStatus.key === 'offline'
+        || liveStatus.key === 'link_down'
+        || flaggedBooking,
       heardFrom: heardFromLabel(machine.lastSeen, input.now, timeZone),
       activity,
       headline: headlineFor(activity, sessionName, bookingName, current, next, nextName, timeZone),
+      playerName: who,
+      playerUserId: session?.userId || current?.userId || '',
+      groupName: groupLabel,
+      checkInStatus: current?.status || (session ? 'checked_in' : ''),
+      checkInLabel: checkInLabel(current?.status || (session ? 'checked_in' : '')),
+      mediaId,
+      mediaName: mediaTitle(input.media, mediaId, current?.titleName || session?.titleName),
+      reservationId: current?.slotId || session?.reservationId || '',
+      reservationStart: current?.startTime || '',
+      reservationEnd: current?.endTime || session?.endTime || '',
+      inSession: liveStatus.key === 'operating' || activity === 'playing',
       until: current ? formatVenueTime(current.endTime, timeZone) : '',
+      reservationTime: current
+        ? `${formatVenueTime(current.startTime, timeZone)}–${formatVenueTime(current.endTime, timeZone)}`
+        : '',
+      productLabel: productShort(machine.productId),
+      groupColor: groupColor(groupId),
+      groupId,
+      turnover,
+      gate,
+      alertKeys,
+      nextBooking: next
+        ? {
+          time: formatVenueTime(next.startTime, timeZone),
+          name: nextName || 'Player',
+          startTime: next.startTime,
+          ready: arrivalEligibility(next, users.find((person) => person.userId === next.userId)).ok,
+          readiness: arrivalEligibility(next, users.find((person) => person.userId === next.userId)).label,
+        }
+        : null,
+      liveStatus,
+      flaggedBooking,
+      groupBookingId: current?.groupBookingId || null,
       bookings: bookings
         .filter((item) => item.status !== 'no_show' && Date.parse(item.endTime) > nowMs)
         .slice(0, 4)
         .map((item) => ({
           slotId: item.slotId,
           time: formatVenueTime(item.startTime, timeZone),
-          name: playerName(users, item.userId) || 'Player',
+          name: bookedName(users, item) || 'Player',
           status: item.status,
+          staffFlag: item.staffFlag || null,
         })),
       noShowCount: bookings.filter((item) => item.status === 'no_show').length,
     }
   })
-  cards.sort((a, b) => (ACTIVITY_ORDER[a.activity] - ACTIVITY_ORDER[b.activity]) || a.displayName.localeCompare(b.displayName))
+  cards.sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { numeric: true, sensitivity: 'base' })
+    || a.instanceId.localeCompare(b.instanceId))
+
+  const activeBookings = reservations.filter((item) => item.status !== 'no_show' && item.status !== 'cancelled')
+  const checkedIn = activeBookings.filter((item) => item.status === 'checked_in').length
+  const walkIns = activeBookings.filter((item) => item.source === 'walk_in' || item.walkIn === true || item.bookingSource === 'walk_in').length
+  const flaggedBookings = activeBookings.filter((item) => item.staffFlag).length
+  const safetyStops = cards.filter((card) => card.liveStatus?.key === 'safety_stop').length
+  const operating = cards.filter((card) => card.liveStatus?.key === 'operating').length
+  const linkDown = cards.filter((card) => card.liveStatus?.key === 'link_down').length
+  const online = cards.filter((card) => card.liveStatus?.key === 'operating' || card.liveStatus?.key === 'standby' || card.liveStatus?.key === 'safety_stop').length
+  // A group is in progress when any of its machines is OPERATING, even if the
+  // session list has not been joined onto the booking yet.
+  const operatingIds = new Set(
+    cards
+      .filter((card) => {
+        if (card.liveStatus?.key === 'offline' || card.liveStatus?.key === 'link_down') return false
+        return card.liveStatus?.key === 'operating' || card.activity === 'playing'
+      })
+      .map((card) => card.instanceId),
+  )
+  const playingGroupIds = new Set(
+    cards
+      .filter((card) => operatingIds.has(card.instanceId) && card.groupId)
+      .map((card) => String(card.groupId)),
+  )
+  const groupsInProgress = playingGroupIds.size
+  const upcomingGroupBookings = activeBookings.filter((item) =>
+    item.groupBookingId
+    && item.status !== 'checked_in'
+    && Date.parse(item.startTime || '') > nowMs)
+  const confirmedGroupIds = new Set(upcomingGroupBookings.map((item) => String(item.groupBookingId)))
+  const groupsConfirmed = confirmedGroupIds.size
+  const nextGroupBooking = upcomingGroupBookings
+    .slice()
+    .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime))[0]
+  const nextGroupTime = nextGroupBooking ? formatVenueTime(nextGroupBooking.startTime, timeZone) : ''
+  const offlineCount = cards.filter((card) => card.liveStatus?.key === 'offline').length
+  const gateRefusals = cards.filter((card) => card.gate && card.gate.ok === false).length
+  const noshowSoon = cards.filter((card) => card.alertKeys?.includes('noshow')).length
+  const ineligible = cards.filter((card) => card.alertKeys?.includes('ineligible')).length
+  const actionNeeded = safetyStops + flaggedBookings + linkDown + offlineCount + gateRefusals + noshowSoon + ineligible
+  const targetSeconds = Number(input.turnoverTargetSeconds) > 0 ? Math.round(Number(input.turnoverTargetSeconds)) : 300
+  const arrivals = buildArrivals({
+    reservations: activeBookings,
+    users,
+    machines: input.machines,
+    now: input.now,
+    timeZone,
+    turnoverTargetSeconds: targetSeconds,
+    holdMinutes: Number(input.holdMinutes) > 0 ? Number(input.holdMinutes) : 10,
+    operatingInstanceIds: operatingIds,
+  })
+  const readinessGroupId = [...playingGroupIds][0]
+    || nextGroupBooking?.groupBookingId
+    || nextGroupBooking?.playGroupId
+    || ''
+  const alertItems = [
+    safetyStops ? { key: 'safety_stop', label: `${safetyStops} SAFETY_STOP latched` } : null,
+    linkDown ? { key: 'link_down', label: `${linkDown} Link down` } : null,
+    offlineCount ? { key: 'offline', label: `${offlineCount} Offline` } : null,
+    gateRefusals ? { key: 'gate', label: `${gateRefusals} gate refusal` } : null,
+    ineligible ? { key: 'ineligible', label: `${ineligible} ineligible check-in` } : null,
+    noshowSoon ? { key: 'noshow', label: `${noshowSoon} approaching no-show` } : null,
+  ].filter(Boolean)
+
   return {
     cards,
+    arrivals,
     machineCount: cards.length,
     playing: cards.filter((card) => card.activity === 'playing').length,
-    onTheBook: reservations.filter((item) => item.status !== 'no_show' && item.status !== 'cancelled').length,
+    onTheBook: activeBookings.length,
     attention: cards.filter((card) => card.needsAttention).length,
     openIncidents: (input.incidents || []).length,
+    summary: {
+      fleet: {
+        online,
+        operating,
+        safetyStops,
+        linkDown,
+      },
+      bookings: {
+        total: activeBookings.length,
+        checkedIn,
+        walkIns,
+      },
+      groups: {
+        inProgress: groupsInProgress,
+        confirmed: groupsConfirmed,
+        nextTime: nextGroupTime,
+        readiness: groupPlayLine(
+          readinessGroupId,
+          activeBookings,
+          input.playGroups,
+          operatingIds,
+          sessions,
+          nowMs,
+          cards.find((card) => String(card.groupId) === String(readinessGroupId))?.groupName || '',
+        ),
+      },
+      turnover: {
+        averageSeconds: averageTurnoverSeconds(input.machines, activeBookings, nowMs),
+        targetSeconds,
+      },
+      alerts: {
+        actionNeeded,
+        safetyStops,
+        flaggedBookings,
+        items: alertItems,
+      },
+      sessions: {
+        inSession: cards.filter((card) => card.inSession).length,
+      },
+    },
   }
+}
+
+export function buildArrivals({
+  reservations = [],
+  users = [],
+  machines = [],
+  now,
+  timeZone,
+  turnoverTargetSeconds = 300,
+  holdMinutes = 10,
+  operatingInstanceIds = null,
+} = {}) {
+  const nowMs = now.getTime()
+  const windowMs = 30 * 60 * 1000
+  const holdMs = holdMinutes * 60 * 1000
+  const targetMs = Math.max(0, Number(turnoverTargetSeconds) || 0) * 1000
+  const operating = operatingInstanceIds || new Set()
+  return reservations
+    .filter((item) => item.status === 'booked' || item.status === 'checked_in')
+    .filter((item) => item.sessionStatus !== 'active')
+    .map((item) => ({ item, start: Date.parse(item.startTime) }))
+    .filter((row) => {
+      if (!Number.isFinite(row.start) || Math.abs(row.start - nowMs) > windowMs) return false
+      const end = Date.parse(row.item.endTime || '')
+      if (Number.isFinite(end) && end <= nowMs) return false
+      const bayOpen = operating.has(row.item.resourceId)
+      const inWindow = row.start <= nowMs && end > nowMs
+      const loadingIn = bayOpen && row.item.status === 'checked_in' && nowMs >= row.start - targetMs && end > nowMs
+      if (bayOpen && (inWindow || loadingIn)) return false
+      return true
+    })
+    .sort((a, b) => a.start - b.start)
+    .map(({ item, start }) => {
+      const user = users.find((row) => row.userId === item.userId)
+      const eligible = arrivalEligibility(item, user)
+      const machine = machines.find((row) => row.instanceId === item.resourceId)
+      const loadStart = new Date(start - targetMs).toISOString()
+      return {
+        slotId: item.slotId,
+        instanceId: item.resourceId,
+        name: bookedName(users, item) || 'Player',
+        machineName: machine?.displayName || item.resourceId || '',
+        time: `${formatVenueTime(item.startTime, timeZone)}–${formatVenueTime(item.endTime, timeZone)}`,
+        loadWindow: `${formatVenueTime(loadStart, timeZone)}–${formatVenueTime(item.startTime, timeZone)}`,
+        eligible: eligible.ok,
+        eligibilityLabel: eligible.label,
+        canCheckIn: item.status === 'booked' && nowMs >= start - holdMs && nowMs <= Date.parse(item.endTime),
+        status: item.status,
+      }
+    })
 }
 
 function headlineFor(activity, sessionName, bookingName, current, next, nextName, timeZone) {

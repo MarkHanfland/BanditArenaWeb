@@ -16,9 +16,10 @@
     test-billing-admin     Billing Admin        Billing for Tenant A
     test-technician        Technician           Local device and fleet reads, Tenant A
     test-operator          Operator             Local device only
+    test-local-operator    Venue Admin+Operator Local Testing Venue (venue-local-testing) only
 
     Tenants: operator-test-l5 (Level 5 Test Tenant A) and operator-test-l5b.
-    Venues: venue-l5-a1, venue-l5-a2, venue-l5-b1.
+    Venues: venue-l5-a1, venue-l5-a2, venue-l5-b1, venue-local-testing.
     The Chicago and Nashville lab venues are not part of this login set.
 
     The password is read from BANDIT_E2E_PASSWORD, from gitignored
@@ -47,7 +48,8 @@ param(
         'test-fleet-admin',
         'test-billing-admin',
         'test-technician',
-        'test-operator'
+        'test-operator',
+        'test-local-operator'
     )]
     [string]$Username = 'test-venue-admin',
 
@@ -66,8 +68,9 @@ $roleByUser = @{
     'test-cloud-admin'   = 'cloud-admin'
     'test-fleet-admin'   = 'fleet-admin'
     'test-billing-admin' = 'billing-admin'
-    'test-technician'    = 'technician'
-    'test-operator'      = 'operator'
+    'test-technician'      = 'technician'
+    'test-operator'        = 'operator'
+    'test-local-operator'  = 'operator'
 }
 
 function Test-LocalConsole {

@@ -47,6 +47,7 @@ import {
 } from '../../api/cloud'
 import { useAuth } from '../../auth/useAuth'
 import { cloudCapabilities } from '../../auth/rolePermissions'
+import RoyaltiesPanel from './RoyaltiesPanel'
 
 function licenseColor(status) {
   if (status === 'active') return 'success'
@@ -88,6 +89,7 @@ function visibleTabs(caps) {
     // PM review: a customer's Account Owner or Billing Admin lands on their own invoices,
     // not on Bandit's price list. Internal Models & BOM stays with Bandit staff.
     { value: 'invoices', label: 'Invoices', show: tenant },
+    { value: 'royalties', label: 'Royalties & Usage', show: caps.cloudAdmin || caps.accountOwner || caps.billingAdmin },
     { value: 'offerings', label: tenant ? 'Order from Bandit' : 'Offerings', show: true },
     { value: 'quotes', label: 'Quotes', show: caps.venueAdmin },
     { value: 'models', label: 'Models & BOM', show: !tenant },
@@ -160,7 +162,9 @@ export default function BillingPage() {
     setOfferings(offeringsRes.data?.offerings || [])
     setOrders(ordersRes.data?.orders || [])
     setQuotes(quotesRes.data?.quotes || [])
-    setModels(modelsRes.data?.products || [])
+    setModels((modelsRes.data?.products || []).filter((product) => (
+      product.productId !== 'product-demo-treadmill' && product.model !== 'BanditArena-Alpha'
+    )))
     setRevenue(revenueRes.data || null)
     setCycles(cyclesRes.data?.cycles || [])
     setLicenses(licensesRes.data?.licenses || [])
@@ -342,6 +346,8 @@ export default function BillingPage() {
           <Tab key={t.value} label={t.label} value={t.value} data-testid={`commerce-tab-${t.value}`} />
         ))}
       </Tabs>
+
+      {tab === 'royalties' && <RoyaltiesPanel active={tab === 'royalties'} />}
 
       {!loading && tab === 'invoices' && (
         <Stack spacing={2}>

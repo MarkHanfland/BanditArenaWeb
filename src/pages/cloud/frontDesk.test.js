@@ -9,11 +9,20 @@ import {
   needsReassign,
   nextOpenSlot,
   openCells,
+  openGaps,
+  openMarkers,
+  walkInPlan,
+  deskReadiness,
+  formatNotReady,
+  passFailureMessage,
+  passPayload,
   partyLabels,
   paymentLabel,
   playerStatus,
+  preTurnoverBands,
   reservationState,
   turnoverBuffers,
+  waitingWalkIns,
   zoneAbbreviation,
 } from './frontDesk.js'
 
@@ -33,6 +42,16 @@ test('FR-SW-UI-018: playing and finished come from the session that carries the 
   assert.equal(playerStatus(reservation, [{ reservationId: 's1', status: 'completed' }]), 'Finished')
   assert.equal(playerStatus(reservation, [{ reservationId: 'other', status: 'active' }]), 'Checked in', 'another reservation\'s session does not count')
   assert.equal(playerStatus(reservation, [{ reservationId: null, status: 'active' }]), 'Checked in', 'a session with no reservation is not matched')
+  const live = {
+    slotId: 's1',
+    status: 'checked_in',
+    startTime: '2099-09-07T11:00:00.000Z',
+    endTime: '2099-09-07T11:30:00.000Z',
+  }
+  assert.equal(reservationState(live, [], {
+    nowMs: Date.parse('2099-09-07T11:11:00.000Z'),
+    machine: { link: { linkUp: true, treadmillState: 'OPERATING', sessionActive: true } },
+  }).label, 'Playing')
 })
 
 const half = (iso) => ({ startTime: iso, endTime: new Date(Date.parse(iso) + 30 * 60000).toISOString() })
@@ -108,8 +127,9 @@ test('FR-SW-UI-018: a block names its group, the seats it shares, and a walk-in'
 
 test('FR-SW-UI-018: each machine shows online, a warning, or offline from its link', () => {
   const now = at('10:00')
-  assert.equal(machineHealth({ link: { linkUp: true } }, now).label, 'Online')
-  assert.equal(machineHealth({ link: { linkUp: true, sessionActive: true } }, now).label, 'In session')
+  assert.equal(machineHealth({ link: { linkUp: true } }, now).label, 'USER_STANDBY')
+  assert.equal(machineHealth({ link: { linkUp: true, sessionActive: true } }, now).label, 'OPERATING')
+  assert.equal(machineHealth({ link: { linkUp: true, treadmillState: 'OPERATING' } }, now).label, 'OPERATING')
   assert.equal(machineHealth({ link: { linkUp: true, safetyLatched: true } }, now).tone, 'warning')
   assert.equal(machineHealth({ link: { linkUp: true, treadmillState: 'SYSTEM_CALIBRATION' } }, now).label, 'Calibrating')
   assert.equal(machineHealth({ link: { linkUp: true, treadmillState: 'FAILURE' } }, now).offline, true)
@@ -154,6 +174,94 @@ test('FR-SW-UI-018: the turnover after a booking is hatched, cut short by the ne
   const buffers = turnoverBuffers('m1', held, 15, '2099-09-07T11:40:00.000Z')
   assert.deepEqual(buffers.map((item) => [item.startTime.slice(11, 16), item.minutes]), [['10:30', 10], ['11:30', 10]])
   assert.deepEqual(turnoverBuffers('m1', held, 0, null), [])
+  const before = preTurnoverBands('m1', held, 15, '2099-09-07T09:00:00.000Z')
+  assert.ok(before.some((band) => band.side === 'pre' && band.endTime.startsWith('2099-09-07T10:00')))
+  assert.equal(preTurnoverBands('m1', held, 0, null).length, 0)
+})
+
+test('the next booking starts when the single turnover window ends', () => {
+  const machine = { instanceId: 'm1', blocks: [] }
+  const held = [{ resourceId: 'm1', status: 'booked', startTime: '2099-09-07T11:00:00.000Z', endTime: '2099-09-07T11:30:00.000Z' }]
+  const bounds = {
+    openMs: Date.parse('2099-09-07T09:00:00.000Z'),
+    closeMs: Date.parse('2099-09-07T21:00:00.000Z'),
+    nowMs: Date.parse('2099-09-07T11:11:00.000Z'),
+    today: true,
+    minMinutes: 30,
+  }
+  const gaps = openGaps(machine, held, 5, bounds)
+  assert.equal(gaps.length, 1)
+  assert.equal(gaps[0].startTime, '2099-09-07T11:35:00.000Z')
+  assert.ok(gaps[0].bookableMinutes >= 30)
+  const morning = openGaps(machine, held, 5, { ...bounds, nowMs: Date.parse('2099-09-07T09:00:00.000Z') })
+  assert.equal(morning[0].startTime, '2099-09-07T09:00:00.000Z')
+  assert.equal(morning[1].startTime, '2099-09-07T11:35:00.000Z')
+  const afternoon = openMarkers(gaps, 30, 30)
+  assert.equal(afternoon[0], '2099-09-07T11:35:00.000Z')
+  assert.ok(afternoon.includes('2099-09-07T12:30:00.000Z'))
+  assert.ok(afternoon.includes('2099-09-07T17:00:00.000Z'))
+})
+
+test('a group walk-in takes the next start that has one bay per player', () => {
+  const bounds = {
+    openMs: Date.parse('2099-09-07T09:00:00.000Z'),
+    closeMs: Date.parse('2099-09-07T21:00:00.000Z'),
+    nowMs: Date.parse('2099-09-07T11:11:00.000Z'),
+    today: true,
+    minMinutes: 30,
+  }
+  const machines = [
+    { instanceId: 'm1', displayName: 'Sim Machine 1', blocks: [] },
+    { instanceId: 'm2', displayName: 'Sim Machine 2', blocks: [] },
+  ]
+  const held = [{ resourceId: 'm1', status: 'booked', startTime: '2099-09-07T11:00:00.000Z', endTime: '2099-09-07T11:30:00.000Z' }]
+  const alone = walkInPlan(machines, held, 5, bounds, 1)
+  assert.equal(alone.startTime, '2099-09-07T11:15:00.000Z')
+  assert.equal(alone.machines[0].machineId, 'm2')
+  const pair = walkInPlan(machines, held, 5, bounds, 2)
+  assert.equal(pair.startTime, '2099-09-07T11:35:00.000Z')
+  assert.deepEqual(pair.machines.map((item) => item.machineId), ['m1', 'm2'])
+  assert.equal(walkInPlan(machines, held, 5, bounds, 3), null)
+})
+
+test('a checked-in booking is finished once its scheduled end passes', () => {
+  const booking = {
+    status: 'checked_in',
+    sessionStatus: 'active',
+    startTime: '2099-09-07T11:00:00.000Z',
+    endTime: '2099-09-07T11:30:00.000Z',
+  }
+  const later = Date.parse('2099-09-07T12:32:00.000Z')
+  assert.equal(reservationState(booking, [], { nowMs: later }).label, 'Finished')
+  assert.equal(reservationState(booking, [], {
+    nowMs: later,
+    liveBooking: true,
+    machine: { link: { treadmillState: 'OPERATING', sessionActive: true } },
+  }).label, 'Finished')
+  const gaps = openGaps(
+    { instanceId: 'm1', blocks: [] },
+    [{ resourceId: 'm1', status: 'checked_in', ...booking }],
+    5,
+    {
+      openMs: Date.parse('2099-09-07T09:00:00.000Z'),
+      closeMs: Date.parse('2099-09-07T21:00:00.000Z'),
+      nowMs: later,
+      today: true,
+      minMinutes: 30,
+    },
+  )
+  assert.equal(gaps[0].trackStart, '2099-09-07T11:35:00.000Z')
+  assert.equal(gaps[0].startTime, '2099-09-07T12:35:00.000Z')
+})
+
+test('a walk-in that is still booked is waiting', () => {
+  const now = at('10:00')
+  const waiting = waitingWalkIns([
+    { source: 'walk_in', status: 'booked', endTime: '2099-09-07T11:00:00.000Z' },
+    { source: 'walk_in', status: 'checked_in', endTime: '2099-09-07T11:00:00.000Z' },
+    { source: 'staff', status: 'booked', endTime: '2099-09-07T11:00:00.000Z' },
+  ], now)
+  assert.equal(waiting.length, 1)
 })
 
 test('FR-SW-UI-018: a coming booking on an offline or blocked machine must be moved', () => {
@@ -174,6 +282,24 @@ test('FR-SW-UI-018: only a pass the camera reads or its code is sent for check-i
   assert.equal(isPassCode(` ${token} `), true)
   assert.equal(isPassCode('not-a-real-pass'), false)
   assert.equal(isPassCode(''), false)
+  assert.equal(passPayload(`  bandit-pass:${token}  `), `bandit-pass:${token}`)
+  assert.equal(passFailureMessage('SESSION_PASS_EXPIRED'), 'Pass expired (60s limit) — ask player to refresh pass on phone.')
+  assert.match(passFailureMessage('SESSION_PASS_DEVICE', { machineName: 'Sim Machine 3' }), /Sim Machine 3/)
+})
+
+test('a new guest is not ready until height and the waiver are done', () => {
+  const guest = { name: 'Alex M', dateOfBirth: '1990-01-01', safetyProfile: null }
+  assert.match(deskReadiness(guest).label, /Waiver unsigned/)
+  assert.match(deskReadiness(guest).label, /Height missing/)
+  assert.equal(deskReadiness(guest).eligible, false)
+  const ready = {
+    dateOfBirth: '1990-01-01',
+    waiverVersion: '1',
+    safetyProfile: { heightCm: 178, weightKg: 72 },
+  }
+  assert.equal(deskReadiness(ready).eligible, true)
+  assert.equal(formatNotReady('The current waiver must be signed'), 'Waiver unsigned')
+  assert.match(formatNotReady('Profile is missing height, weight'), /Height missing/)
 })
 
 test('FR-SW-UI-018: day stepping and the zone name follow the calendar', () => {
@@ -182,4 +308,11 @@ test('FR-SW-UI-018: day stepping and the zone name follow the calendar', () => {
   assert.equal(zoneAbbreviation('America/Chicago', '2026-12-01'), 'CST')
   assert.equal(zoneAbbreviation('America/Chicago', '2026-07-01'), 'CDT')
   assert.equal(zoneAbbreviation('', '2026-07-01'), '')
+})
+
+test('an Open marker never sits on top of the one before it', () => {
+  const gaps = [{ startTime: '2026-11-19T16:55:00.000Z', bookableMinutes: 125 }]
+  const at = (spacing) => openMarkers(gaps, 30, 30, spacing).map((iso) => iso.slice(11, 16))
+  assert.deepEqual(at(0), ['16:55', '17:00', '17:30', '18:00', '18:30'])
+  assert.deepEqual(at(20), ['16:55', '17:30', '18:00', '18:30'])
 })

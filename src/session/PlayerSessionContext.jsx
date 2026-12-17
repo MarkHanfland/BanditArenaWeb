@@ -7,18 +7,24 @@ import React, {
   useRef,
   useState,
 } from 'react'
-import { endSession, getCurrentSession, resumeSession, startSession } from '../api/device'
+import { endSession, getConfig, getCurrentSession, resumeSession, startSession } from '../api/device'
 import { CORE_LIMITS, ageYears, evaluateCloudStart, evaluateEligibility, profileFromUser } from './sessionStartGate'
+import { useAuth } from '../auth/useAuth'
+import { cloudCapabilities } from '../auth/rolePermissions'
 import { listCatalogModels, listMedia, listUsers } from '../api/cloud'
 
 /** Treadmill model whose published eligibility limits this console applies (FR-SW-SVC-017). */
 const DEVICE_PRODUCT_ID = import.meta.env?.VITE_DEVICE_PRODUCT_ID || 'bandit-arena-core'
 import { readLastPlayers, rememberPlayer } from './lastPlayers'
 import { formatSessionClock, sessionPhaseFrom, SESSION_PHASE, SESSION_PHASE_LABEL } from './playerSessionPhase'
+import { bootstrapMediaForLocalSim } from './localSimBootstrap'
 
 const PlayerSessionContext = createContext(null)
 
 export function PlayerSessionProvider({ children, deviceOnline = true, onSessionStarted }) {
+  const { user: signedIn } = useAuth()
+  // FR-SW-UI-014: ask only for what the role may read, or every page opens on a refusal.
+  const { frontDesk: readsPlayers, venueAdmin: readsTitles } = cloudCapabilities(signedIn)
   const [session, setSession] = useState(null)
   const [players, setPlayers] = useState([])
   const [mediaOptions, setMediaOptions] = useState([])
@@ -108,10 +114,11 @@ export function PlayerSessionProvider({ children, deviceOnline = true, onSession
   }, [])
 
   useEffect(() => {
-    if (deviceOnline !== true) return
-    loadPlayers()
-    loadMedia()
-  }, [deviceOnline, loadPlayers, loadMedia])
+    // Cloud catalog + household players load for console surfaces even without a
+    // local device link (My Treadmill / home profile). Session polling stays device-gated.
+    if (readsPlayers) loadPlayers()
+    if (readsTitles) loadMedia()
+  }, [loadPlayers, loadMedia, readsPlayers, readsTitles])
 
   useEffect(() => {
     if (!deviceOnline) {
@@ -222,7 +229,9 @@ export function PlayerSessionProvider({ children, deviceOnline = true, onSession
       return false
     }
     const media = mediaOptions.find((item) => item.mediaId === mediaId)
-    const isTestMedia = Boolean(
+    const deviceConfig = await getConfig()
+    const bootstrap = bootstrapMediaForLocalSim(media, deviceConfig.data?.profile, mediaId)
+    const isTestMedia = Boolean(bootstrap) || Boolean(
       media?.testMedia
       || media?.mediaCategory === 'test_simulation'
       || String(mediaId).startsWith('media-sim-'),
@@ -249,12 +258,13 @@ export function PlayerSessionProvider({ children, deviceOnline = true, onSession
       ageAttested,
       mediaId,
       profile,
-      testMedia: isTestMedia,
-      simulationMode: media?.simulationMode || (isTestMedia ? 'deterministic' : ''),
-      deterministicConfig: media?.deterministicConfig || '',
-      capabilities: Array.isArray(media?.capabilities)
-        ? media.capabilities
-        : (isTestMedia ? ['simulation'] : []),
+      testMedia: Boolean(bootstrap?.testMedia || isTestMedia),
+      simulationMode: bootstrap?.simulationMode || media?.simulationMode || (isTestMedia ? 'deterministic' : ''),
+      deterministicConfig: bootstrap?.deterministicConfig || media?.deterministicConfig || '',
+      capabilities: bootstrap?.capabilities
+        || (Array.isArray(media?.capabilities)
+          ? media.capabilities
+          : (isTestMedia ? ['simulation'] : [])),
     })
     if (error) {
       setMessage(error)

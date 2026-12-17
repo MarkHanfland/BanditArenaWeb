@@ -7,7 +7,7 @@ test('a cloud admin can exclude a venue from public booking', async ({ page }) =
   await mockCloudApi(page)
   await signInAsCloudAdmin(page)
   await openMenuItem(page, 'organization', 'menu-accounts')
-  await page.getByTestId('accounts-tab-venues').click()
+  await page.getByTestId('accounts-toggle-customer-demo-001').click()
   await page.getByTestId('accounts-edit-venue-demo-001').click()
   const checkbox = page.getByTestId('accounts-public-booking')
   await expect(checkbox).toBeChecked()

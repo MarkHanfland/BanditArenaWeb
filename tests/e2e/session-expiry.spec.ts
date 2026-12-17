@@ -27,17 +27,21 @@ test('an expired login while the gateway is down returns to the login screen, no
   await expect(page.getByText('Bad Gateway')).toHaveCount(0);
 });
 
-test('a gateway error with a live login is still shown', async ({ page }) => {
+test('a gateway outage with a live login is shown, and the console stays signed in', async ({ page }) => {
   await mockConsoleApis(page);
-  await page.route('**/api/incidents**', (route) => route.fulfill({
-    status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'Bad Gateway' }),
-  }));
+  let gatewayDown = false;
+  await page.route('**/api/**', (route) => (gatewayDown
+    ? route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ message: 'Bad Gateway' }) })
+    : route.fallback()));
   await page.goto('/?e2eAuthBypass=true&e2eTokenTtl=3600');
   await page.getByTestId('login-username').fill('test-venue-admin');
   await page.getByTestId('login-password').fill('e2e-bypass');
   await page.getByLabel('Role').click();
   await page.getByRole('option', { name: 'Venue Admin' }).click();
   await page.getByTestId('login-submit').click();
-  await expect(page.getByTestId('page-error')).toContainText('Bad Gateway');
+  await expect(page.getByTestId('venue-dashboard')).toBeVisible();
+  gatewayDown = true;
+  // One failed call stays quiet. An outage does not.
+  await expect(page.getByTestId('page-error')).toContainText('Bad Gateway', { timeout: 20_000 });
   await expect(page.getByTestId('sign-out')).toBeVisible();
 });
