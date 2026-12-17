@@ -67,14 +67,13 @@ export const MENU_LEAF_CATALOG = [
   { id: 'venue-machines', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Machines', implemented: true },
   { id: 'reservations', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Reservations', implemented: true, policyProfiles: ['booking'] },
   { id: 'live-queue', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Live Queue', implemented: true, policyProfiles: ['theme_park'] },
-  { id: 'cohorts', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Cohort Roster', implemented: true, policyProfiles: ['training'] },
-  { id: 'venue-hours', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Venue hours', implemented: true, policyProfiles: ['booking', 'theme_park', 'training'] },
+  { id: 'cohorts', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Training Dashboard', implemented: true, policyProfiles: ['training'] },
   { id: 'venue-configuration', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Venue Settings', implemented: true },
   { id: 'users', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Enrollment / Check-In', implemented: true, policyProfiles: ['booking', 'training', 'home'] },
   { id: 'media-catalog', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Media Catalog', implemented: true },
   { id: 'staff', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Staff & roles', implemented: true, policyProfiles: ['booking', 'theme_park', 'training'] },
   { id: 'sessions', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Session History', implemented: true, policyProfiles: ['booking', 'theme_park', 'training'] },
-  { id: 'incidents', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Safety incidents', implemented: true },
+  { id: 'incidents', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Safety Incidents', implemented: true },
   { id: 'media', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Experience Library', implemented: true, policyProfiles: ['booking', 'theme_park', 'training'] },
   { id: 'notifications', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Notifications', implemented: false, phase: 'Beta 1', policyProfiles: ['booking', 'theme_park', 'training'] },
   { id: 'media-uploads', groupId: MENU_GROUP.VENUE, scope: MENU_SCOPE.VENUE, label: 'Media Uploads', implemented: false, phase: 'Beta 1', policyProfiles: ['booking', 'theme_park', 'training'] },
@@ -102,7 +101,7 @@ export const MENU_LEAF_CATALOG = [
   { id: 'branding', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Branding & Customization', implemented: false, phase: 'Beta 2', policyProfiles: ['booking', 'theme_park', 'training'] },
   { id: 'service-logs', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Service Logs', implemented: true, phase: 'Alpha', policyProfiles: ['booking', 'theme_park', 'training'] },
   { id: 'venue-simulator', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Venue Simulator', implemented: true, phase: 'Beta 2', policyProfiles: ['booking', 'theme_park', 'training', 'home'] },
-  { id: 'audit', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Audit Logs', implemented: false, phase: 'Beta 2', policyProfiles: ['booking', 'theme_park', 'training'] },
+  { id: 'audit', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Audit & Privacy', implemented: true },
 ]
 
 export const MENU_ITEM_LABELS = Object.fromEntries(
@@ -202,8 +201,6 @@ export function leafLabelForProfile(leaf, policyProfile) {
   const profile = policyProfile || 'booking'
   if (profile === 'home' && HOME_LABELS[leaf?.id]) return HOME_LABELS[leaf.id]
   if (profile === 'theme_park' && leaf?.id === 'venue') return 'Live Queue'
-  if (profile === 'theme_park' && leaf?.id === 'incidents') return 'Safety Incidents'
-  if (profile === 'theme_park' && leaf?.id === 'venue-configuration') return 'Settings'
   return leaf?.label || leaf?.id
 }
 
@@ -211,12 +208,13 @@ export function leafLabelForProfile(leaf, policyProfile) {
  * FR-SW-UI-022: omit Schedule/Flow leaves that the venue policy profile does not use.
  * @param {object} leaf
  * @param {string} policyProfile
- * @param {{ keepOrgFleet?: boolean }} [options] - cloud/fleet roles keep org & fleet chrome on a home venue
+ * @param {{ keepOrgFleet?: boolean, hasRide?: boolean }} [options] - cloud/fleet roles keep org & fleet chrome on
+ *   a home venue; a Booking or Training venue with a machine that runs as a ride has a Live Queue
  */
 export function leafAllowedForProfile(leaf, policyProfile, options = {}) {
   if (!leaf) return false
   const profile = policyProfile || 'booking'
-  // Theme park rail matches the dispatch board: Live Queue, Machines, Safety Incidents, Settings.
+  // Theme park rail matches the dispatch board: Live Queue, Machines, Safety Incidents, Venue Settings.
   // The Live Queue menu id is the same screen as the venue landing, so it stays off the rail.
   if (profile === 'theme_park' && leaf.scope === MENU_SCOPE.VENUE) {
     return ['venue', 'venue-machines', 'incidents', 'venue-configuration', 'media'].includes(leaf.id)
@@ -228,6 +226,7 @@ export function leafAllowedForProfile(leaf, policyProfile, options = {}) {
     if (options.keepOrgFleet) return true
     return false
   }
+  if (leaf.id === 'live-queue' && options.hasRide) return true
   if (!leaf.policyProfiles?.length) return true
   return leaf.policyProfiles.includes(profile)
 }

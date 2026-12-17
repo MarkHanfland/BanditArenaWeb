@@ -1,26 +1,23 @@
 import React, { useEffect, useState } from 'react'
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Stack } from '@mui/material'
-import { endMachineCycle, sendMachineCommand, setMachineDispatchState } from '../../../api/cloud'
+import { endMachineCycle, setMachineDispatchState } from '../../../api/cloud'
+import SafetyStopConfirmDialog from '../../../components/shared/SafetyStopConfirmDialog'
+import { MachineNotes } from '../../../session/useMachineCommands'
 import { fleetTileStyle, machineDisplayName } from '../liveQueue'
-
-function errorText(error) {
-  const message = error?.message || error?.error || error
-  return typeof message === 'string' ? message : 'The machine could not be changed'
-}
 
 /**
  * FR-SW-UI-018: stop, release, and end a ride from the Live Queue, for an Operator or Front Desk Agent.
  * Neither may open the machine detail.
  */
-export default function RideControlsDialog({ machine, venueId, onClose, onChanged }) {
+export default function RideControlsDialog({ machine, venueId, commands, onClose, onChanged }) {
   const [busy, setBusy] = useState(false)
   const [releasing, setReleasing] = useState(false)
-  const [note, setNote] = useState(null)
+  const [stopping, setStopping] = useState(false)
   const instanceId = machine?.instanceId || ''
 
   useEffect(() => {
     setReleasing(false)
-    setNote(null)
+    setStopping(false)
   }, [instanceId])
 
   if (!machine) return null
@@ -28,20 +25,31 @@ export default function RideControlsDialog({ machine, venueId, onClose, onChange
   const stopped = machine.safetyLatched === true
   const linkDown = machine.linkUp === false
 
+  const name = machineDisplayName(machine)
+
   const act = async (work, done) => {
     setBusy(true)
-    setNote(null)
     const result = await work()
     setBusy(false)
-    setReleasing(false)
-    setNote(result.error ? { severity: 'error', text: errorText(result.error) } : { severity: 'success', text: done })
+    if (result.error) commands.say(instanceId, { severity: 'error', text: result.error })
+    else commands.say(instanceId, result.data?.machineAsked === false
+      ? { severity: 'warning', text: result.data.message }
+      : { severity: 'success', text: done })
     if (!result.error) onChanged?.()
+  }
+
+  const send = async (type) => {
+    setStopping(false)
+    setReleasing(false)
+    setBusy(true)
+    await commands.ask(instanceId, { type }, { machineName: name })
+    setBusy(false)
   }
 
   return (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="xs" aria-labelledby="ride-controls-title" data-testid="ride-controls">
       <DialogTitle id="ride-controls-title">
-        {releasing ? 'Release the safety stop?' : machineDisplayName(machine)}
+        {releasing ? 'Release the safety stop?' : name}
       </DialogTitle>
       <DialogContent>
         <Stack spacing={1.5}>
@@ -53,7 +61,9 @@ export default function RideControlsDialog({ machine, venueId, onClose, onChange
           {linkDown ? (
             <Alert severity="warning">This machine is not connected, so it cannot be stopped from here. Use the stop button on the machine.</Alert>
           ) : null}
-          {note ? <Alert severity={note.severity} data-testid="ride-controls-note">{note.text}</Alert> : null}
+          {machine.startError && state === 'loading' ? <Alert severity="error">{`The ride did not start: ${machine.startError}`}</Alert> : null}
+          {machine.startStatus === 'no_answer' ? <Alert severity="warning">The machine has not answered since the ride was dispatched. Check it.</Alert> : null}
+          <MachineNotes notes={commands.notes.filter((note) => note.key.startsWith(instanceId))} onClose={commands.clear} testId="ride-controls-note" />
           {!releasing && !stopped ? (
             <Button
               color="error"
@@ -61,7 +71,7 @@ export default function RideControlsDialog({ machine, venueId, onClose, onChange
               disabled={busy || linkDown}
               sx={{ minHeight: 44 }}
               data-testid="ride-safety-stop"
-              onClick={() => act(() => sendMachineCommand(venueId, instanceId, { type: 'safety-stop' }), 'Safety stop sent. The machine applies it on its next ping.')}
+              onClick={() => setStopping(true)}
             >
               Safety Stop
             </Button>
@@ -113,12 +123,18 @@ export default function RideControlsDialog({ machine, venueId, onClose, onChange
             disabled={busy}
             sx={{ minHeight: 44 }}
             data-testid="ride-safety-start-confirm"
-            onClick={() => act(() => sendMachineCommand(venueId, instanceId, { type: 'safety-start' }), 'Safety start sent. The machine releases the stop on its next ping.')}
+            onClick={() => send('safety-start')}
           >
             Release stop
           </Button>
         ) : null}
       </DialogActions>
+      <SafetyStopConfirmDialog
+        open={stopping}
+        targetLabel={name}
+        onCancel={() => setStopping(false)}
+        onConfirm={() => send('safety-stop')}
+      />
     </Dialog>
   )
 }

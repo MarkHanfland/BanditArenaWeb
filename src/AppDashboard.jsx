@@ -31,6 +31,7 @@ import StopCircleIcon from '@mui/icons-material/StopCircle'
 import PlayCircleFilledWhiteIcon from '@mui/icons-material/PlayCircleFilledWhite'
 import PageErrorBanner from './components/PageErrorBanner'
 import { clearPageError } from './pageError'
+import { mayLeavePage } from './session/unsavedChanges'
 import GroupIcon from '@mui/icons-material/Group'
 import PaymentsIcon from '@mui/icons-material/Payments'
 import ManageAccountsIcon from '@mui/icons-material/ManageAccounts'
@@ -39,7 +40,6 @@ import InsightsIcon from '@mui/icons-material/Insights'
 import HubIcon from '@mui/icons-material/Hub'
 import MovieIcon from '@mui/icons-material/Movie'
 import EventIcon from '@mui/icons-material/Event'
-import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
 import SettingsIcon from '@mui/icons-material/Settings'
 import ExpandLess from '@mui/icons-material/ExpandLess'
 import ExpandMore from '@mui/icons-material/ExpandMore'
@@ -82,12 +82,12 @@ import MyProfilePage from './pages/cloud/MyProfilePage'
 import { captureStaffInvite } from './pages/cloud/staffInvite'
 import AccountsPage from './pages/cloud/AccountsPage'
 import UsagePage from './pages/cloud/UsagePage'
+import AuditPage from './pages/cloud/AuditPage'
 import FleetPage from './pages/cloud/FleetPage'
 import ReservationsPage from './pages/cloud/ReservationsPage'
 import LiveQueuePage from './pages/cloud/LiveQueuePage'
 import CohortRosterPage from './pages/cloud/CohortRosterPage'
 import VenueSimulatorPage from './pages/cloud/VenueSimulatorPage'
-import VenueHoursPage from './pages/cloud/VenueHoursPage'
 import VenueConfigurationPage from './pages/cloud/VenueConfigurationPage'
 import VenueMachinesPage from './pages/cloud/VenueMachinesPage'
 import VenueDashboardPage from './pages/cloud/VenueDashboardPage'
@@ -134,7 +134,7 @@ import {
   triggerSafetyStart,
   getAuthInfo,
 } from './api/device'
-import { setCloudAuthToken, clearCloudAuthToken, setCloudOperatorId, setCloudRefreshCallback, setCloudLoginCallback, getOnboardingChecklist, getDispatchQueue } from './api/cloud'
+import { setCloudAuthToken, clearCloudAuthToken, setCloudOperatorId, setCloudRefreshCallback, setCloudLoginCallback, getOnboardingChecklist, getDispatchQueue, getVenue } from './api/cloud'
 import {
   MENU_GROUP,
   MENU_LEAF_CATALOG,
@@ -152,7 +152,6 @@ const IMPLEMENTED_PANELS = {
   reservations: () => <ReservationsPage />,
   'live-queue': () => <LiveQueuePage />,
   cohorts: () => <CohortRosterPage />,
-  'venue-hours': () => <VenueHoursPage />,
   'venue-configuration': () => <VenueConfigurationPage />,
   'venue-machines': () => <VenueMachinesPage />,
   venue: () => <VenueHomeOrDashboard />,
@@ -160,6 +159,7 @@ const IMPLEMENTED_PANELS = {
   accounts: () => <AccountsPage />,
   billing: () => <BillingPage />,
   usage: () => <UsagePage />,
+  audit: () => <AuditPage />,
   fleet: () => <FleetPage />,
   sessions: () => <SessionHistoryPage />,
   incidents: () => <IncidentsPage />,
@@ -178,7 +178,6 @@ const MENU_ICONS = {
   onboarding: <PlaylistAddCheckIcon />,
   reservations: <EventIcon />,
   'live-queue': <QueueIcon />,
-  'venue-hours': <CalendarMonthIcon />,
   'venue-configuration': <SettingsIcon />,
   'venue-machines': <DevicesIcon />,
   venue: <ApartmentIcon />,
@@ -412,19 +411,22 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
   const [accountOpen, setAccountOpen] = useState(false)
   const [headerProfile, setHeaderProfile] = useState(null)
   const [menuMachineCount, setMenuMachineCount] = useState(null)
+  const [menuHasRide, setMenuHasRide] = useState(false)
   const staffGroups = useMemo(() => extractGroupsFromUser(user), [user])
   const fleetVenuePickRequired = fleetVenueGated(staffGroups)
 
   useEffect(() => {
-    if (menuPolicyProfile !== 'theme_park' || !menuVenueId) {
+    if (!['theme_park', 'home'].includes(menuPolicyProfile) || !menuVenueId) {
       setDayPass(null)
       return undefined
     }
     let cancel = false
     const load = () => {
-      getDispatchQueue(menuVenueId).then((res) => {
-        if (!cancel) setDayPass(res.data?.queue?.dayPass || null)
-      })
+      // A home has no queue; its machines say how the day pass stands.
+      const read = menuPolicyProfile === 'home'
+        ? getVenue(menuVenueId).then((res) => res.data?.venue?.dayPass)
+        : getDispatchQueue(menuVenueId).then((res) => res.data?.queue?.dayPass)
+      read.then((next) => { if (!cancel) setDayPass(next || null) })
     }
     load()
     const timer = window.setInterval(load, 10000)
@@ -445,6 +447,7 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
       ? filterMenuGroups(groups, user, {
         venueId: menuVenueId,
         policyProfile: menuPolicyProfile,
+        hasRide: menuHasRide,
       })
       : groups
     if (menuPolicyProfile !== 'home') return shaped
@@ -455,7 +458,7 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
         icon: homeMenuIcon(item.id) || item.icon,
       })),
     }))
-  }, [user, menuVenueId, menuPolicyProfile])
+  }, [user, menuVenueId, menuPolicyProfile, menuMachineCount, menuHasRide])
 
   useEffect(() => {
     if (menuPolicyProfile !== 'home') return
@@ -521,6 +524,7 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
     (itemId) => {
       const item = allItems.find((entry) => entry.id === itemId)
       if (!item || item.implemented === false) return
+      if (itemId !== activeTab && !mayLeavePage()) return
       if (mediaSelectionActive) closeMediaSelection()
       setAccountOpen(false)
       const groupId = findGroupIdForItem(visibleMenuGroups, itemId)
@@ -528,7 +532,7 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
       setActiveTab(itemId)
       setNavOpen(false)
     },
-    [allItems, expandGroup, setActiveTab, visibleMenuGroups, mediaSelectionActive, closeMediaSelection],
+    [activeTab, allItems, expandGroup, setActiveTab, visibleMenuGroups, mediaSelectionActive, closeMediaSelection],
   )
 
   useEffect(() => {
@@ -564,7 +568,8 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
     // Admin Center screens belong to the customer, so a change of venue does not close them.
     // A local console lands once before its venue list arrives, and that first landing may still move.
     const settled = isCloudDeployment() ? Boolean(landedFor.current) : landedFor.current.startsWith('venue')
-    if (settled && isAdminCenterMenu(openScreen.current)) {
+    // Venue Settings stays open too: that is where a venue's type is changed.
+    if (settled && (isAdminCenterMenu(openScreen.current) || openScreen.current === 'venue-configuration')) {
       landedFor.current = landKey
       return
     }
@@ -792,9 +797,9 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
     >
     <ConsoleChrome
       adminCenter={isAdminCenterMenu(activeTab)}
-      onOpenAccounts={() => setActiveTab('accounts')}
+      onOpenAccounts={() => selectMenuItem('accounts')}
     >
-    <VenueScopeSync onVenueId={setMenuVenueId} onPolicyProfile={setMenuPolicyProfile} onMachineCount={setMenuMachineCount} onReady={markScopeReady} />
+    <VenueScopeSync onVenueId={setMenuVenueId} onPolicyProfile={setMenuPolicyProfile} onMachineCount={setMenuMachineCount} onRide={setMenuHasRide} onReady={markScopeReady} />
     <Box sx={{ display: 'flex', flexDirection: 'column', overflow: 'hidden', ...SHELL_HEIGHT }}>
       <AppBar position="static" elevation={0} sx={{ flexShrink: 0 }}>
         <Toolbar
@@ -852,13 +857,20 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
           <Box sx={{ flexGrow: 1, minWidth: 0 }} />
           {user && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0, minWidth: 0 }}>
-              {menuPolicyProfile === 'theme_park' && dayPass?.label ? (
+              {dayPass?.label ? (
                 <Chip
                   size="small"
                   color={dayPass.tone === 'success' ? 'success' : (dayPass.tone === 'warning' ? 'warning' : 'error')}
-                  label={dayPass.label}
+                  // A narrow header keeps the first words, and the rest is read out and shown on hover.
+                  label={(
+                    <>
+                      {dayPass.label.split(' · ')[0]}
+                      <Box component="span" sx={{ display: { xs: 'none', lg: 'inline' } }}>{dayPass.label.slice(dayPass.label.split(' · ')[0].length)}</Box>
+                    </>
+                  )}
+                  title={dayPass.label}
                   data-testid="header-day-pass"
-                  sx={{ display: { xs: 'none', lg: 'inline-flex' }, fontWeight: 700, flexShrink: 0 }}
+                  sx={{ fontWeight: 700, flexShrink: 0 }}
                 />
               ) : null}
               {deviceOnline === false && (
@@ -892,7 +904,7 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
                 underline="always"
                 color="inherit"
                 data-testid="header-my-profile"
-                onClick={() => setAccountOpen(true)}
+                onClick={() => { if (mayLeavePage()) setAccountOpen(true) }}
                 sx={{
                   opacity: 0.95,
                   display: 'inline-flex',

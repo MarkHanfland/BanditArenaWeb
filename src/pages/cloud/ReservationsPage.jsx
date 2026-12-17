@@ -36,6 +36,8 @@ import {
   listMedia,
   cancelReservation,
   checkInReservation,
+  extendReservation,
+  releaseCalendarBlock,
   getVenue,
   getVenueAvailability,
   listPlayGroups,
@@ -46,6 +48,7 @@ import {
 } from '../../api/cloud'
 import { useAuth } from '../../auth/useAuth'
 import { cloudCapabilities } from '../../auth/rolePermissions'
+import { startOnMachine } from '../../session/machineStart'
 import { useVenue } from '../../session/VenueContext'
 import {
   addDays,
@@ -64,6 +67,8 @@ import {
   passFailureMessage,
   passPayload,
   deskReadiness,
+  extendChoices,
+  extendRoom,
   formatNotReady,
   playReadinessText,
   paymentLabel,
@@ -79,6 +84,7 @@ import {
   venueToday,
   zoneAbbreviation,
 } from './frontDesk'
+import MaintenanceBlockDialog from './MaintenanceBlockDialog'
 import PassScanDialog from './PassScanDialog'
 
 const COLUMN_PX = PX_PER_MIN * 30
@@ -175,13 +181,6 @@ function remainingLabel(endIso, nowMs) {
 
 function configuredTurnoverSeconds(grid, venue) {
   const sources = [grid, venue]
-  for (const source of sources) {
-    if (!source) continue
-    if (source.turnoverTargetSeconds != null && source.turnoverTargetSeconds !== '') {
-      const seconds = Number(source.turnoverTargetSeconds)
-      if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds)
-    }
-  }
   for (const source of sources) {
     if (!source || source.turnoverMinutes == null || source.turnoverMinutes === '') continue
     const minutes = Number(source.turnoverMinutes)
@@ -487,6 +486,8 @@ export default function ReservationsPage() {
   const [booking, setBooking] = useState(null)
   const [detail, setDetail] = useState(null)
   const [cancelConfirm, setCancelConfirm] = useState(false)
+  const [blocking, setBlocking] = useState(false)
+  const [openBlock, setOpenBlock] = useState(null)
   const [playerId, setPlayerId] = useState('')
   const [groupId, setGroupId] = useState('')
   const [mediaChoices, setMediaChoices] = useState([])
@@ -812,7 +813,7 @@ export default function ReservationsPage() {
     await load()
   }
 
-  const startSession = async () => {
+  const checkIn = async () => {
     if (!detail?.slotId) return
     setBusy(true)
     setWaitLabel('Checking in…')
@@ -834,6 +835,46 @@ export default function ReservationsPage() {
     setMessage(result.data?.group?.groupWaiting
       ? 'Checked in. The session waits until every player in the group is checked in.'
       : readiness)
+    await load()
+  }
+
+  const startRun = async () => {
+    const seat = detail
+    setDetail(null)
+    setMessage(`Asking ${machineName(seat.resourceId)} to start…`)
+    const result = await startOnMachine({
+      venueId,
+      instanceId: seat.resourceId,
+      reservationId: seat.slotId,
+      mediaId: seat.mediaId,
+      playerName: userName(seat.userId),
+      machineName: machineName(seat.resourceId),
+    })
+    setMessage(result.message)
+    await load()
+  }
+
+  const addTime = async (minutes) => {
+    setBusy(true)
+    setWaitLabel('Adding time…')
+    const result = await extendReservation(detail.slotId, minutes)
+    setBusy(false)
+    setWaitLabel('')
+    setDetail(null)
+    setMessage(result.error
+      ? (result.code === 'CALENDAR_CONFLICT' ? 'The machine is needed again by then. No time was added.' : result.error)
+      : `${userName(detail.userId)} now has ${machineName(detail.resourceId)} until ${timeOfDay(result.data.reservation.endTime, timezone)}`)
+    await load()
+  }
+
+  const endBlock = async () => {
+    setBusy(true)
+    setWaitLabel('Opening the machine…')
+    const result = await releaseCalendarBlock(openBlock.machineId, openBlock.entryId)
+    setBusy(false)
+    setWaitLabel('')
+    setOpenBlock(null)
+    setMessage(result.error || `${machineName(openBlock.machineId)} can be booked again`)
     await load()
   }
 
@@ -891,7 +932,9 @@ export default function ReservationsPage() {
     if (!plan) {
       const body = party.length > 1
         ? 'Not enough machines are free at the same time for this group.'
-        : 'No open time is left today.'
+        : machines.length && machines.every((machine) => machineHealth(machine).offline)
+          ? 'Every machine is offline. A walk-in needs a machine that is connected.'
+          : 'No open time is left today.'
       setMessage(body)
       setReceipt({ title: 'Booking was not saved', body })
       return
@@ -978,6 +1021,20 @@ export default function ReservationsPage() {
     setWalkInOpen(true)
   }
 
+  // New Walk-in on the Venue Dashboard opens this form.
+  const gridReady = Boolean(grid)
+  useEffect(() => {
+    if (!gridReady) return
+    try {
+      if (window.sessionStorage.getItem('bandit.openWalkIn') !== '1') return
+      window.sessionStorage.removeItem('bandit.openWalkIn')
+    } catch {
+      return
+    }
+    openWalkIn()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gridReady])
+
   const canStart = (item) => {
     if (!item || item.status !== 'booked') return false
     const start = Date.parse(item.startTime)
@@ -988,7 +1045,15 @@ export default function ReservationsPage() {
 
   const detailMachine = detail && machines.find((item) => item.instanceId === detail.resourceId)
   const detailMoves = detail && needsReassign(detail, detailMachine, { nowMs: now, today: isToday })
+  const detailPlaying = detail ? reservationState(detail, [], { nowMs: now, machine: detailMachine }).key === 'playing' : false
+  const detailLive = detail && (detail.status === 'booked' || detail.status === 'checked_in') && Date.parse(detail.endTime) > now
+    && !['completed', 'ended'].includes(detail.sessionStatus)
+  const moreTime = detailLive
+    ? extendChoices(extendRoom(detail, detailMachine, reservations, turnover, grid?.close), grid?.bookingIncrementMinutes)
+    : []
   const zone = zoneAbbreviation(timezone, date)
+  const external = venueCtx?.venue?.schedulingMode === 'external'
+  const externalUrl = /^https:\/\//.test(venueCtx?.venue?.externalUrl || '') ? venueCtx.venue.externalUrl : ''
 
   const renderReservation = (machine, item) => {
     const place = spanPx(item.startTime, item.endTime, openMs, closeMs)
@@ -1171,7 +1236,15 @@ export default function ReservationsPage() {
                 key={`${block.type}-${block.startTime}`}
                 data-testid={`reservation-block-${machine.instanceId}-${columnOf(block.startTime)}`}
                 title={block.reason || kind}
+                {...(block.removable ? {
+                  role: 'button',
+                  tabIndex: 0,
+                  'aria-label': `${kind} on ${machine.displayName || machine.instanceId}, ${timeRange(block.startTime, block.endTime, timezone)}`,
+                  onClick: () => setOpenBlock({ ...block, kind, machineId: machine.instanceId }),
+                  onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') setOpenBlock({ ...block, kind, machineId: machine.instanceId }) },
+                } : {})}
                 sx={{
+                  cursor: block.removable ? 'pointer' : 'default',
                   position: 'absolute', top: 5, bottom: 5, left: place.left + 2, width: place.width - 4,
                   bgcolor: BLOCK_STYLE.maintenance.bg,
                   backgroundImage: HATCH,
@@ -1308,6 +1381,18 @@ export default function ReservationsPage() {
   return (
     <PageScaffold title="Reservations">
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {external && (
+        <Alert
+          severity="info"
+          sx={{ mb: 2 }}
+          data-testid="reservations-external"
+          action={externalUrl ? (
+            <Button color="inherit" size="small" href={externalUrl} target="_blank" rel="noopener noreferrer">Open booking system</Button>
+          ) : undefined}
+        >
+          Another system makes the bookings for this venue. They are shown here. Change or cancel them there.
+        </Alert>
+      )}
       <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} alignItems={{ xs: 'flex-start', lg: 'flex-start' }} justifyContent="space-between" sx={{ mb: 1.5 }}>
         <Box sx={{ flexShrink: 0 }}>
           <Stack direction="row" spacing={1} alignItems="center">
@@ -1355,6 +1440,16 @@ export default function ReservationsPage() {
             sx={{ fontWeight: 700, px: 2 }}
           >
             {`Walk-In Queue (${waitingWalkIns(reservations, now).length} Waiting)`}
+          </Button>
+          <Button
+            variant="outlined"
+            size="large"
+            data-testid="block-machine"
+            disabled={!grid || Boolean(grid.closed) || !machines.length || busy}
+            onClick={() => setBlocking(true)}
+            sx={{ fontWeight: 700, px: 2 }}
+          >
+            Block a Machine
           </Button>
           <Legend />
         </Stack>
@@ -1888,10 +1983,18 @@ export default function ReservationsPage() {
                   </Stack>
                 </CardContent>
               </Card>
+              {detailLive && !external && (
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="reservation-extend">
+                  <Typography variant="body2">{moreTime.length ? 'Add time:' : 'No time can be added. The machine is needed next.'}</Typography>
+                  {moreTime.map((minutes) => (
+                    <Button key={minutes} size="small" variant="outlined" disabled={busy} onClick={() => addTime(minutes)}>{`+${minutes} min`}</Button>
+                  ))}
+                </Stack>
+              )}
             </Stack>
           )}
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
           <Button onClick={() => { setCancelConfirm(false); setDetail(null) }}>Close</Button>
           {detail?.slotId && (
             <Button
@@ -1922,7 +2025,12 @@ export default function ReservationsPage() {
             </Button>
           )}
           {detail && canStart(detail) && (
-            <Button variant="contained" data-testid="reservation-start" disabled={busy} onClick={startSession}>
+            <Button variant="contained" data-testid="reservation-start" disabled={busy} onClick={checkIn}>
+              Check in
+            </Button>
+          )}
+          {detail?.status === 'checked_in' && detailLive && !detailPlaying && (
+            <Button variant="contained" data-testid="reservation-run" disabled={busy} onClick={startRun}>
               Start session
             </Button>
           )}
@@ -1958,6 +2066,33 @@ export default function ReservationsPage() {
           <Button color="warning" variant="contained" data-testid="reservation-cancel-confirm-btn" disabled={busy} onClick={cancel}>
             Confirm cancel
           </Button>
+        </DialogActions>
+      </Dialog>
+
+      {blocking && (
+        <MaintenanceBlockDialog
+          machines={machines}
+          times={[...columnsFrom(grid.open, grid.close, 15).map((step) => step.startTime), grid.close]}
+          timeLabel={(time) => timeOfDay(time, timezone)}
+          canConfirm={venueAdmin}
+          nowMs={now}
+          onClose={() => setBlocking(false)}
+          onSaved={(text) => { setBlocking(false); setMessage(text); load() }}
+        />
+      )}
+
+      <Dialog open={Boolean(openBlock)} onClose={() => setOpenBlock(null)} fullWidth maxWidth="xs">
+        <DialogTitle>{openBlock?.kind}</DialogTitle>
+        <DialogContent data-testid="block-detail">
+          {openBlock && (
+            <Typography sx={{ mt: 1 }}>
+              {`${machineName(openBlock.machineId)}, ${timeRange(openBlock.startTime, openBlock.endTime, timezone)}${openBlock.reason ? `. ${openBlock.reason}` : ''}`}
+            </Typography>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setOpenBlock(null)}>Close</Button>
+          <Button variant="contained" disabled={busy} onClick={endBlock}>Remove block</Button>
         </DialogActions>
       </Dialog>
 

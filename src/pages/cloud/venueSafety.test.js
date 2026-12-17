@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { safetyFormFromVenue, safetyPatch, speedInMph, speedProblem } from './venueSafety.js'
+import { safetyFormFromVenue, safetyPatch, speedProblem } from './venueSafety.js'
 
 test('SAFE-015 / CFG-012: a venue without values shows staff only, 3 seconds, and no limit', () => {
   const form = safetyFormFromVenue({ maxPlayerSpeedMps: null })
@@ -21,6 +21,4 @@ test('CFG-012: a speed below the minimum or not a number is explained', () => {
   assert.equal(speedProblem(''), '')
   assert.equal(speedProblem('0.5'), '')
   for (const bad of ['0', '0.4', '-1', 'fast']) assert.match(speedProblem(bad), /0\.5 m\/s or more/)
-  assert.equal(speedInMph('2'), '4.5 mph')
-  assert.equal(speedInMph('0.1'), '')
 })

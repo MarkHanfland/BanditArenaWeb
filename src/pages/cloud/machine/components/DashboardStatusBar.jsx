@@ -9,6 +9,7 @@ import {
   listReservations,
   listVenueMediaLibrary,
 } from '../../../../api/cloud'
+import SimulatedChip from '../../../../components/shared/SimulatedChip'
 import { useVenue } from '../../../../session/VenueContext'
 import {
   activePlaySeconds,
@@ -215,7 +216,7 @@ export default function DashboardStatusBar({ live, treadmillState, party = null 
     heldFromSec: held ? heldFromRef.current : null,
   })
 
-  const rideId = venue?.rideMediaId || ''
+  const rideId = venue?.lockedMediaId || ''
   const rideMedia = library.find((item) => item.mediaId === rideId || item.id === rideId) || null
   const status = useMemo(() => buildDashboardStatus({
     profile,
@@ -227,7 +228,6 @@ export default function DashboardStatusBar({ live, treadmillState, party = null 
     groupId,
     groupName: namedGroup(groups, groupId) || reservation?.groupName || deviceSession.groupName || '',
     cycleElapsedSec: elapsedSec,
-    cycleLengthMinutes: venue?.cycleLengthMinutes ?? 4,
     partyLabel: party?.badge || '',
     partyColor: party?.color || '',
     venueTitle: profile === 'theme_park'
@@ -247,7 +247,6 @@ export default function DashboardStatusBar({ live, treadmillState, party = null 
     trainee,
     reservation,
     venue?.timezone,
-    venue?.cycleLengthMinutes,
     party,
     rideMedia,
     groupId,
@@ -302,6 +301,7 @@ export default function DashboardStatusBar({ live, treadmillState, party = null 
               variant="outlined"
             />
           ) : null}
+          <SimulatedChip when={machine.simulated === true || cloudSession?.simulated === true} testId="machine-simulated" />
         </Stack>
         {status.player.secondary ? (
           <Typography variant="caption" sx={{ color: '#9aa', display: 'block' }} data-testid="machine-player-secondary">

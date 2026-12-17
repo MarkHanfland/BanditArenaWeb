@@ -2,6 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react'
 import {
   Alert,
   Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  MenuItem,
   Stack,
   Table,
   TableBody,
@@ -13,11 +18,15 @@ import {
 } from '@mui/material'
 import LoadingOverlay from '../../components/shared/LoadingOverlay'
 import PageScaffold from '../../components/shared/PageScaffold'
+import { cloudCapabilities } from '../../auth/rolePermissions'
+import { useAuth } from '../../auth/useAuth'
 import { getMachineLive, getVenue, listVenues, patchVenue } from '../../api/cloud'
 import { useVenue } from '../../session/VenueContext'
 import MachineViewFrame from './machine/MachineViewFrame'
+import { refusalText } from './settings/settingsErrors'
+import { TYPES, profileOf } from './settings/venueSettingsForm'
 
-const EMPTY = { instanceId: '', displayName: '' }
+const EMPTY = { instanceId: '', displayName: '', ride: false }
 
 const DISPATCH_LABEL = {
   ready: 'Ready',
@@ -42,6 +51,7 @@ function machineStatusLabel(machine) {
 
 export default function VenueMachinesPage() {
   const venueCtx = useVenue()
+  const canEdit = cloudCapabilities(useAuth().user).venueAdmin
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -52,6 +62,7 @@ export default function VenueMachinesPage() {
   const [saving, setSaving] = useState(false)
   const [viewId, setViewId] = useState('')
   const [live, setLive] = useState(null)
+  const [bookings, setBookings] = useState(0)
 
   const load = useCallback(async (id) => {
     setLoading(true)
@@ -107,7 +118,12 @@ export default function VenueMachinesPage() {
     }
   }, [viewId, venueId])
 
-  const save = async () => {
+  const profile = profileOf(venues.find((item) => item.venueId === venueId))
+  const canRide = profile === 'booking' || profile === 'training'
+  const before = machines.find((machine) => machine.instanceId === form.instanceId)
+  const rideChanged = canRide && form.ride !== (before?.policyProfile === 'theme_park')
+
+  const save = async (force) => {
     if (!venueId) return
     setSaving(true)
     setMessage('')
@@ -115,16 +131,26 @@ export default function VenueMachinesPage() {
       machine: {
         ...(form.instanceId ? { instanceId: form.instanceId } : {}),
         displayName: form.displayName,
+        ...(rideChanged ? { policyProfile: form.ride ? 'theme_park' : null } : {}),
       },
-    })
+      ...(force ? { force } : {}),
+    }, { quiet: true })
     setSaving(false)
-    if (result.error) {
-      setMessage(result.error)
+    if (result.code === 'SCHEDULE_ORPHANS') {
+      setBookings(result.details?.count || 1)
       return
     }
+    setBookings(0)
+    if (result.error) {
+      setMessage(refusalText(result))
+      return
+    }
+    const cancelled = result.data?.bookingsCancelled || 0
     setForm(EMPTY)
-    setMessage(form.instanceId ? 'Machine updated.' : 'Machine added.')
+    setMessage(`${form.instanceId ? 'Machine updated.' : 'Machine added.'}${cancelled ? ` ${cancelled} booking${cancelled === 1 ? ' was' : 's were'} cancelled and refunded.` : ''}`)
     setMachines(result.data?.venue?.machines || [])
+    // The menu shows Live Queue while a machine here runs as a ride.
+    if (rideChanged) venueCtx?.refresh?.()
   }
 
   const viewing = machines.find((machine) => machine.instanceId === viewId) || null
@@ -182,7 +208,12 @@ export default function VenueMachinesPage() {
                   key={machine.instanceId}
                   sx={index % 2 === 1 ? { bgcolor: 'rgba(255,255,255,0.045)' } : undefined}
                 >
-                  <TableCell>{machine.displayName}</TableCell>
+                  <TableCell>
+                    {machine.displayName}
+                    {canRide && machine.policyProfile === 'theme_park' ? (
+                      <Typography variant="body2" color="text.secondary" data-testid={`venue-machine-ride-${machine.instanceId}`}>Runs as a Theme Park ride</Typography>
+                    ) : null}
+                  </TableCell>
                   <TableCell>{machineStatusLabel(machine)}</TableCell>
                   <TableCell align="right">
                     <Button
@@ -193,15 +224,19 @@ export default function VenueMachinesPage() {
                     >
                       View
                     </Button>
-                    <Button
-                      size="small"
-                      onClick={() => setForm({
-                        instanceId: machine.instanceId,
-                        displayName: machine.displayName,
-                      })}
-                    >
-                      Edit
-                    </Button>
+                    {canEdit ? (
+                      <Button
+                        size="small"
+                        data-testid={`venue-machine-edit-${machine.instanceId}`}
+                        onClick={() => setForm({
+                          instanceId: machine.instanceId,
+                          displayName: machine.displayName,
+                          ride: machine.policyProfile === 'theme_park',
+                        })}
+                      >
+                        Edit
+                      </Button>
+                    ) : null}
                   </TableCell>
                 </TableRow>
               ))}
@@ -212,6 +247,7 @@ export default function VenueMachinesPage() {
               ) : null}
             </TableBody>
           </Table>
+          {canEdit ? <>
           <Typography variant="h6">{form.instanceId ? 'Edit machine' : 'Add a machine'}</Typography>
           <TextField
             label="Name"
@@ -219,14 +255,42 @@ export default function VenueMachinesPage() {
             onChange={(event) => setForm((current) => ({ ...current, displayName: event.target.value }))}
             inputProps={{ 'data-testid': 'venue-machine-name' }}
           />
+          {canRide ? (
+            <TextField
+              select
+              label="How this machine runs"
+              value={form.ride ? 'ride' : 'venue'}
+              onChange={(event) => setForm((current) => ({ ...current, ride: event.target.value === 'ride' }))}
+              helperText={form.ride ? 'Riders wait in the Live Queue for this machine, and nobody can book it.' : ''}
+              inputProps={{ 'data-testid': 'venue-machine-runs' }}
+            >
+              <MenuItem value="venue">Same as the venue ({TYPES[profile].label})</MenuItem>
+              <MenuItem value="ride">Theme Park ride</MenuItem>
+            </TextField>
+          ) : null}
           <Stack direction="row" spacing={1}>
-            <Button variant="contained" onClick={save} disabled={saving || !venueId} data-testid="venue-machine-save">
+            <Button variant="contained" onClick={() => save()} disabled={saving || !venueId} data-testid="venue-machine-save">
               {form.instanceId ? 'Save machine' : 'Add machine'}
             </Button>
             {form.instanceId ? <Button onClick={() => setForm(EMPTY)}>Cancel</Button> : null}
           </Stack>
+          </> : null}
         </Stack>
       )}
+      {bookings ? (
+        <Dialog open onClose={saving ? undefined : () => setBookings(0)} maxWidth="xs" fullWidth data-testid="machine-bookings-dialog">
+          <DialogTitle>Cancel {bookings === 1 ? '1 booking' : `${bookings} bookings`}?</DialogTitle>
+          <DialogContent>
+            <Typography>
+              {form.displayName} has {bookings === 1 ? 'an upcoming booking' : `${bookings} upcoming bookings`}. To change how it runs, {bookings === 1 ? 'it is' : 'they are'} cancelled. Each Player gets a full refund and a notice.
+            </Typography>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setBookings(0)} disabled={saving}>Keep as it is</Button>
+            <Button color="error" variant="contained" disabled={saving} onClick={() => save('cancel')} data-testid="machine-bookings-confirm">Cancel and change</Button>
+          </DialogActions>
+        </Dialog>
+      ) : null}
     </PageScaffold>
   )
 }

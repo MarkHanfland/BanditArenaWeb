@@ -505,6 +505,12 @@ export function passFailureMessage(code, { machineName = '' } = {}) {
       return 'This pass is for another venue.'
     case 'SESSION_PASS_PLAYER':
       return 'This pass belongs to a different player.'
+    case 'SESSION_PASS_NOT_OPEN':
+      return 'Too early — this pass opens just before the booked time. Staff can check the player in on the booking.'
+    case 'CHECK_IN_NOT_OPEN':
+      return 'Too early — check-in opens on the day of the booking.'
+    case 'CLOUD_UNAVAILABLE':
+      return 'The cloud cannot be reached. Try again in a moment.'
     default:
       return 'Could not check in this pass. Ask the player to refresh it and try again.'
   }
@@ -619,4 +625,29 @@ export function zoneAbbreviation(timezone, dateKey) {
   } catch {
     return ''
   }
+}
+
+/** How many more minutes a booking can run before the machine is needed again, or the venue closes. */
+export function extendRoom(item, machine, reservations = [], turnoverMinutes = 0, closeIso = '') {
+  const end = Date.parse(item?.endTime || '')
+  if (!Number.isFinite(end)) return 0
+  const limits = [Date.parse(closeIso || '')]
+  for (const other of reservations) {
+    if (other.slotId === item.slotId || other.resourceId !== item.resourceId) continue
+    if (other.status !== 'booked' && other.status !== 'checked_in') continue
+    const start = Date.parse(other.startTime || '')
+    if (start >= end) limits.push(start - turnoverMinutes * 60_000)
+  }
+  for (const block of machine?.blocks || []) {
+    const start = Date.parse(block.startTime || '')
+    if (Date.parse(block.endTime || '') > end) limits.push(Math.max(start, end))
+  }
+  const until = Math.min(...limits.filter(Number.isFinite))
+  return Number.isFinite(until) ? Math.max(0, Math.floor((until - end) / 60_000)) : 0
+}
+
+/** The lengths offered for an extension: the venue's booking step, up to an hour, that still fit. */
+export function extendChoices(room, increment = 15) {
+  const step = Number(increment) > 0 ? Number(increment) : 15
+  return [...new Set([15, step, step * 2, 60])].filter((minutes) => minutes <= 60 && minutes <= room).sort((a, b) => a - b)
 }

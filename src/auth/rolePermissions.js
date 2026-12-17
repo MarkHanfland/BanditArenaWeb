@@ -36,9 +36,9 @@ const FLEET_ADMIN_CLOUD = [
   'billing',
   'usage',
   'service-logs',
-  'venue-hours',
+  'venue-configuration',
 ]
-const TECHNICIAN_CLOUD = ['support', 'diagnostics', 'media']
+const TECHNICIAN_CLOUD = ['support', 'diagnostics']
 const DEVELOPER_CLOUD = ['reservations', 'users', 'staff', 'sessions', 'usage']
 const ACCOUNT_OWNER_CLOUD = [...VENUE_CLOUD, 'staff', 'onboarding', 'billing', 'media-catalog', 'usage', 'audit']
 const BILLING_ADMIN_CLOUD = ['billing', 'media-catalog']
@@ -173,7 +173,7 @@ export function getAllowedMenuIds(user, options = {}) {
   return gated.filter((id) => {
     // Instructors always keep Cohort Roster even when the selected venue is still a booking venue.
     if (instructor && id === 'cohorts') return true
-    return leafAllowedForProfile(leaves.get(id), options.policyProfile, { keepOrgFleet })
+    return leafAllowedForProfile(leaves.get(id), options.policyProfile, { keepOrgFleet, hasRide: options.hasRide })
   })
 }
 
@@ -193,6 +193,7 @@ export function filterMenuGroups(menuGroups, user, options = {}) {
   const allowedIds = new Set(getAllowedMenuIds(user, {
     venueId: options.venueId,
     policyProfile: options.policyProfile,
+    hasRide: options.hasRide,
     keepOrgFleet,
   }))
   const gated = fleetVenueGated(groups) && !options.venueId
@@ -241,7 +242,8 @@ export function cloudCapabilities(user) {
     venueAdmin: accountOwner || has('bandit-venue-admin'),
     frontDesk: accountOwner || has('bandit-venue-admin') || has('bandit-front-desk'),
     // Views the venue dashboard and starts, resets, and stops its machines.
-    runsMachines: accountOwner || has('bandit-venue-admin') || has('bandit-front-desk') || has('bandit-operator'),
+    runsMachines: accountOwner || has('bandit-venue-admin') || has('bandit-front-desk') || has('bandit-operator')
+      || has('bandit-instructor'),
     technician: fleetAdmin || has('bandit-technician'),
     canUseVenueSimulator: cloudAdmin,
   }

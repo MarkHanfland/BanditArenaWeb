@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   buildVenueBoard,
   canStartSession,
+  gateStatus,
+  readyStatus,
   cardPresentation,
   checkInLabel,
   commandLabel,
@@ -141,8 +143,8 @@ test('UI-018 booking venue machine status distinguishes operating, standby, safe
   const stamp = now.toISOString()
   assert.equal(machineLiveStatus({}, { linkUp: true, treadmillState: 'USER_STANDBY', lastSeen: stamp }, now).label, 'USER_STANDBY')
   assert.equal(machineLiveStatus({}, { linkUp: true, sessionActive: true, treadmillState: 'OPERATING', lastSeen: stamp }, now).key, 'operating')
-  assert.equal(machineLiveStatus({}, { linkUp: true, sessionActive: false, treadmillState: 'OPERATING', lastSeen: stamp }, now).key, 'standby')
-  assert.equal(machineLiveStatus({}, { linkUp: true, playerSession: { active: false }, sessionActive: true, treadmillState: 'OPERATING', lastSeen: stamp }, now).key, 'standby')
+  assert.equal(machineLiveStatus({}, { linkUp: true, sessionActive: false, treadmillState: 'OPERATING', lastSeen: stamp }, now).key, 'operating')
+  assert.equal(machineLiveStatus({}, { linkUp: true, playerSession: { active: false }, sessionActive: true, treadmillState: 'OPERATING', lastSeen: stamp }, now).key, 'operating')
   assert.equal(machineLiveStatus({}, { linkUp: true, playerSession: { active: true, displayName: 'Alex' }, treadmillState: 'USER_STANDBY', lastSeen: stamp }, now).key, 'operating')
   assert.equal(machineLiveStatus({}, {
     linkUp: true,
@@ -150,7 +152,7 @@ test('UI-018 booking venue machine status distinguishes operating, standby, safe
     treadmillState: 'OPERATING',
     lastSeen: stamp,
     services: [{ serviceName: 'CameraSimulator', lifecycle: 'session', running: false, hasHeartbeat: false }],
-  }, now).key, 'standby')
+  }, now).key, 'operating')
   assert.equal(machineLiveStatus({}, { safetyLatched: true, treadmillState: 'SAFETY_STOP', lastSeen: stamp }, now).key, 'safety_stop')
   assert.equal(machineLiveStatus({}, {
     linkUp: false,
@@ -437,4 +439,68 @@ test('a session left open in the cloud does not show a ready machine as playing'
     incidents: [],
   })
   assert.equal(board.playing, 0)
+})
+
+test('UI-007: a machine that says it is running always has a stop, or sends staff to it', () => {
+  const stamp = now.toISOString()
+  const alone = machineLiveStatus({}, { linkUp: true, sessionActive: false, treadmillState: 'OPERATING', lastSeen: stamp }, now)
+  assert.equal(alone.remoteStopAvailable, true)
+  const lost = machineLiveStatus({}, { linkUp: false, sessionActive: true, treadmillState: 'OPERATING', lastSeen: new Date(now.getTime() - 45_000).toISOString() }, now)
+  assert.equal(lost.key, 'link_down')
+  assert.equal(lost.remoteStopAvailable, false)
+  assert.match(lost.detail, /It was running\. Stop it at the machine/)
+  const paused = machineLiveStatus({}, { linkUp: true, sessionActive: true, paused: true, treadmillState: 'USER_STANDBY', lastSeen: stamp }, now)
+  assert.deepEqual([paused.key, paused.label, paused.remoteStopAvailable], ['operating', 'PAUSED', true])
+})
+
+test('SAFE-014: a gate that has not reported is not a pass', () => {
+  assert.equal(gateStatus({}).ok, null)
+  assert.equal(gateStatus({ dispatchGate: { heightCheck: 'unknown' } }).ok, null)
+  assert.equal(gateStatus({ dispatchGate: { heightCheck: 'ok', sensedOk: true } }).reason, 'Gate OK')
+  assert.equal(gateStatus({ dispatchGate: { sensedOk: false } }).ok, false)
+})
+
+const simple = (over) => buildVenueBoard({ now, timeZone: 'America/Chicago', users: [], sessions: [], reservations: [], ...over })
+const at = (minutes) => new Date(now.getTime() + minutes * 60_000).toISOString()
+
+test('UI-018: alerts count machines once, and figures are measured', () => {
+  const board = simple({
+    turnoverTargetSeconds: 0,
+    machines: [
+      { instanceId: 'm1', displayName: 'Bay 1', linkUp: true, safetyLatched: true, treadmillState: 'SAFETY_STOP', lastSeen: at(0) },
+      { instanceId: 'm2', displayName: 'Bay 2', linkUp: true, treadmillState: 'USER_STANDBY', lastSeen: at(0) },
+    ],
+    incidents: [{ legalHold: true }, { legalHold: false }],
+    reservations: [
+      { slotId: 'a', resourceId: 'm2', userId: 'p', status: 'checked_in', sessionStatus: 'completed', source: 'walk_in', startTime: at(-120), endTime: at(-90) },
+      { slotId: 'b', resourceId: 'm2', userId: 'p', status: 'booked', source: 'walk_in', startTime: at(90), endTime: at(120) },
+      { slotId: 'c', resourceId: 'm2', userId: 'p', status: 'booked', startTime: at(150), endTime: at(180) },
+    ],
+  })
+  // One stopped machine and one open incident.
+  assert.equal(board.summary.alerts.actionNeeded, 2)
+  assert.deepEqual(board.summary.alerts.items.map((item) => item.key), ['safety_stop'])
+  assert.equal(board.openIncidents, 1)
+  assert.equal(board.summary.bookings.walkIns, 1)
+  assert.equal(board.summary.bookings.completed, 1)
+  assert.equal(board.summary.turnover.averageSeconds, null)
+  assert.equal(board.summary.turnover.targetSeconds, 0)
+  assert.equal(simple({ machines: [{ instanceId: 'm', lastTurnoverSeconds: 90 }, { instanceId: 'n', lastTurnoverSeconds: null }] }).summary.turnover.averageSeconds, 90)
+})
+
+test('UI-022: a card names the block that closes the machine', () => {
+  const machines = [{ instanceId: 'm1', displayName: 'Bay 1', linkUp: true, lastSeen: at(0) }]
+  const blocked = simple({ machines, blocks: { m1: [{ type: 'maintenance', startTime: at(-10), endTime: at(50), reason: 'Belt' }] } }).cards[0].block
+  assert.equal(blocked.now, true)
+  assert.match(blocked.text, /^Maintenance until .* · Belt$/)
+  assert.match(simple({ machines, blocks: { m1: [{ type: 'internal', startTime: at(30), endTime: at(60) }] } }).cards[0].block.text, /^Blocked at /)
+  assert.equal(simple({ machines }).cards[0].block, null)
+})
+
+test('UI-022: the home title reads ready only when the treadmill has verified it', () => {
+  assert.equal(readyStatus(null).ready, false)
+  assert.equal(readyStatus({ mediaId: 'm' }).label, 'Install status not reported')
+  assert.equal(readyStatus({ mediaId: 'm', deviceCount: 1, stagedDeviceCount: 0 }).label, 'Not installed')
+  assert.equal(readyStatus({ mediaId: 'm', deviceCount: 2, stagedDeviceCount: 1 }).label, 'On 1 of 2 treadmills')
+  assert.equal(readyStatus({ mediaId: 'm', deviceCount: 1, stagedDeviceCount: 1 }).ready, true)
 })

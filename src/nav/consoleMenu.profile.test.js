@@ -27,7 +27,12 @@ test('UI-022 schedule/flow leaves follow policy profile', () => {
   const settings = MENU_LEAF_CATALOG.find((l) => l.id === 'venue-configuration')
   assert.equal(leafAllowedForProfile(machines, 'theme_park'), true)
   assert.equal(leafLabelForProfile(venue, 'theme_park'), 'Live Queue')
-  assert.equal(leafLabelForProfile(settings, 'theme_park'), 'Settings')
+  assert.equal(leafLabelForProfile(settings, 'theme_park'), 'Venue Settings')
+  // One machine of a Booking or Training venue can run as a ride, which needs the queue.
+  assert.equal(leafAllowedForProfile(liveQueue, 'booking'), false)
+  assert.equal(leafAllowedForProfile(liveQueue, 'booking', { hasRide: true }), true)
+  assert.equal(leafAllowedForProfile(liveQueue, 'training', { hasRide: true }), true)
+  assert.equal(leafAllowedForProfile(liveQueue, 'home', { hasRide: true }), false)
   assert.equal(leafAllowedForProfile(machines, 'booking'), true)
   assert.equal(leafAllowedForProfile(cohorts, 'training'), true)
   assert.equal(cohorts.implemented, true)

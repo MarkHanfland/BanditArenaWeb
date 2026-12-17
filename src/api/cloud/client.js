@@ -261,6 +261,8 @@ async function request(promiseFactory) {
 
       code: error.response?.data?.code || null,
 
+      details: error.response?.data || null,
+
       correlationId,
 
     }
@@ -547,10 +549,6 @@ export async function getProductComponents(productId) {
 }
 
 
-
-export async function createSession(payload) {
-  return request(() => cloudApi.post('/sessions', payload))
-}
 
 export async function closeSession(sessionId, payload = {}) {
   return request(() => cloudApi.post(`/sessions/${sessionId}/close`, payload))
@@ -925,17 +923,59 @@ export async function createVenue(payload, options) {
 
 
 
+/** `quiet` keeps a refusal off the page banner, for a screen that explains it beside the field. */
 export async function patchVenue(venueId, payload, options) {
 
-  return request(() => cloudApi.patch(`/venues/${venueId}`, payload, inAccount(options)))
+  return request(() => cloudApi.patch(`/venues/${venueId}`, payload, {
+    ...inAccount(options),
+    ...(options?.quiet ? { reportPageError: false } : {}),
+  }))
 
+}
+
+/** FR-SW-SVC-034: who owns the venue's schedule. */
+export async function setSchedulingMode(venueId, payload) {
+  return request(() => cloudApi.put(`/venues/${encodeURIComponent(venueId)}/scheduling-mode`, payload, { reportPageError: false }))
+}
+
+/** The calendar link is returned once. An earlier link stops working. */
+export async function createCalendarLink(venueId) {
+  const result = await request(() => cloudApi.post(`/venues/${encodeURIComponent(venueId)}/ical-secret`, {}, { reportPageError: false }))
+  const path = result.data?.feedPath
+  return path ? { ...result, url: new URL(`${getCloudApiBaseUrl().replace(/\/$/, '')}${path}`, window.location.origin).href } : result
+}
+
+/** The connected booking systems of the open customer. Account Owner and above. */
+export async function listIntegrationClients() {
+  return request(() => cloudApi.get('/integration-clients', { reportPageError: false }))
 }
 
 export async function sendMachineCommand(venueId, instanceId, payload) {
   return request(() => cloudApi.post(
     `/venues/${encodeURIComponent(venueId)}/devices/${encodeURIComponent(instanceId)}/commands`,
     payload,
+    // Each dashboard shows the refusal beside its machines.
+    { reportPageError: false },
   ))
+}
+
+export async function getMachineCommand(venueId, instanceId, commandId) {
+  return request(() => cloudApi.get(
+    `/venues/${encodeURIComponent(venueId)}/devices/${encodeURIComponent(instanceId)}/commands/${encodeURIComponent(commandId)}`,
+    { gatewaySignIn: false },
+  ))
+}
+
+export async function extendReservation(slotId, minutes) {
+  return request(() => cloudApi.post(`/reservations/${encodeURIComponent(slotId)}/extend`, { minutes }))
+}
+
+export async function createCalendarBlock(instanceId, payload) {
+  return request(() => cloudApi.post(`/devices/${encodeURIComponent(instanceId)}/calendar/blocks`, payload))
+}
+
+export async function releaseCalendarBlock(instanceId, entryId) {
+  return request(() => cloudApi.delete(`/devices/${encodeURIComponent(instanceId)}/calendar/blocks/${encodeURIComponent(entryId)}`))
 }
 
 export async function getLatestDeviceTelemetry(instanceId) {
@@ -1000,6 +1040,16 @@ export async function stopAllDispatchMachines(venueId) {
   return request(() => cloudApi.post(
     `/venues/${encodeURIComponent(venueId)}/dispatch-queue/stop-all`,
     {},
+    { reportPageError: false },
+  ))
+}
+
+/** Every boarding machine of one party, or none of them. */
+export async function dispatchParty(venueId, entryId, payload = {}) {
+  return request(() => cloudApi.post(
+    `/venues/${encodeURIComponent(venueId)}/dispatch-queue/entries/${encodeURIComponent(entryId)}/dispatch`,
+    payload,
+    { reportPageError: false },
   ))
 }
 
@@ -1038,6 +1088,22 @@ export async function createCohort(payload = {}) {
 
 export async function getCohort(cohortId) {
   return request(() => cloudApi.get(`/cohorts/${encodeURIComponent(cohortId)}`))
+}
+
+export async function listCohortCandidates(cohortId) {
+  return request(() => cloudApi.get(`/cohorts/${encodeURIComponent(cohortId)}/candidates`))
+}
+
+export async function setCohortTrainees(cohortId, traineeUserIds) {
+  return request(() => cloudApi.put(`/cohorts/${encodeURIComponent(cohortId)}/trainees`, { traineeUserIds }))
+}
+
+export async function createCohortBlock(cohortId, payload) {
+  return request(() => cloudApi.post(`/cohorts/${encodeURIComponent(cohortId)}/blocks`, payload))
+}
+
+export async function checkInCohortSeat(cohortId, slotId) {
+  return request(() => cloudApi.post(`/cohorts/${encodeURIComponent(cohortId)}/seats/${encodeURIComponent(slotId)}/check-in`, {}))
 }
 
 export async function listVenueSimulatorScenarios() {
@@ -1585,4 +1651,43 @@ export async function releaseIncidentHold(incidentId, payload) {
   return request(() => cloudApi.post(`/incidents/${incidentId}/hold/release`, payload))
 }
 
+// Audit & Privacy (FR-SW-SVC-015)
+export async function listAuditLogs(query = {}) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) if (value) params.set(key, value)
+  const qs = params.toString()
+  return request(() => cloudApi.get(`/audit/logs${qs ? `?${qs}` : ''}`))
+}
 
+export async function exportPlayerData(subjectUserId) {
+  return request(() => cloudApi.post('/audit/data-export', { subjectUserId }))
+}
+
+export async function erasePlayerData(subjectUserId) {
+  return request(() => cloudApi.post('/audit/erasure', { subjectUserId }))
+}
+
+export async function listRetentionPolicies() {
+  return request(() => cloudApi.get('/audit/retention-policies'))
+}
+
+export async function setRetentionPolicy(dataClass, payload) {
+  return request(() => cloudApi.put(`/audit/retention-policies/${encodeURIComponent(dataClass)}`, payload))
+}
+
+export async function listSupportGrants() {
+  return request(() => cloudApi.get('/support-grants'))
+}
+
+export async function endSupportGrant(grantId) {
+  return request(() => cloudApi.post(`/support-grants/${encodeURIComponent(grantId)}/end`, {}))
+}
+
+export async function listFeatureFlags() {
+  return request(() => cloudApi.get('/admin/feature-flags'))
+}
+
+/** On or off for the open customer only. */
+export async function setCustomerFeature(flagId, enabled) {
+  return request(() => cloudApi.put(`/admin/feature-flags/${encodeURIComponent(flagId)}/overrides`, { enabled }))
+}

@@ -170,34 +170,9 @@ export function isPlayableDemo(url) {
   return /^https?:\/\//i.test(value)
 }
 
-/** Demo catalog ratings used when the cloud row has not been rated yet. */
-const DEMO_PUBLIC_RATINGS = {
-  'media-demo-001': { ratingCount: 312, averageRating: 4.8 },
-  'media-demo-002': { ratingCount: 148, averageRating: 4.4 },
-  'media-haunted-horrors': { ratingCount: 89, averageRating: 4.1 },
-  'media-new-york-2070': { ratingCount: 2, averageRating: 5 },
-}
-
-export function withDemoPublicRatings(item) {
-  if (!item?.mediaId) return item
-  const count = Number(item.ratingCount) || 0
-  if (count > 0 || item.displayAverageRating != null || item.averageRating != null) {
-    return item
-  }
-  const demo = DEMO_PUBLIC_RATINGS[item.mediaId]
-  if (!demo) return item
-  const showStars = demo.ratingCount >= MIN_PUBLIC_RATING_COUNT
-  return {
-    ...item,
-    ratingCount: demo.ratingCount,
-    averageRating: demo.averageRating,
-    displayAverageRating: showStars ? demo.averageRating : null,
-    ratingBadge: showStars ? 'rated' : 'new',
-  }
-}
-
+/** Only ratings the cloud holds are shown. A title nobody has rated is New. */
 export function publicRating(item) {
-  const rated = withDemoPublicRatings(item || {})
+  const rated = item || {}
   const count = Number(rated.ratingCount) || 0
   let average = null
   if (rated.displayAverageRating != null && Number.isFinite(Number(rated.displayAverageRating))) {

@@ -5,12 +5,20 @@ import {
   Button,
   Chip,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   Stack,
   Typography,
 } from '@mui/material'
 import CheckCircleIcon from '@mui/icons-material/CheckCircle'
+import HelpOutlineIcon from '@mui/icons-material/HelpOutline'
 import StarRateIcon from '@mui/icons-material/StarRate'
+import StopIcon from '@mui/icons-material/Stop'
 import PageScaffold from '../../components/shared/PageScaffold'
+import SafetyStopConfirmDialog from '../../components/shared/SafetyStopConfirmDialog'
 import MediaReviewsDialog from '../../components/shared/MediaReviewsDialog'
 import { MEDIA_BANNER_ASPECT, MEDIA_BANNER_MEDIA_SX } from '../../components/shared/mediaBannerSx'
 import {
@@ -27,12 +35,13 @@ import {
   listSessions,
   listUsers,
   listVenueMediaLibrary,
-  switchSessionTitle,
 } from '../../api/cloud'
+import { MachineNotes, useMachineCommands } from '../../session/useMachineCommands'
 import { useVenue } from '../../session/VenueContext'
 import { usePlayerSession } from '../../session/PlayerSessionContext'
 import { useMediaSelection } from '../../session/MediaSelectionContext'
-import { homeMachineStatus } from './venueDashboard'
+import { idleGateChecklist } from './liveQueue'
+import { homeMachineStatus, readyStatus } from './venueDashboard'
 import MachineViewFrame from './machine/MachineViewFrame'
 import { ageYears } from './homeHousehold'
 
@@ -64,15 +73,6 @@ const TYPE = {
   body: 'clamp(0.9rem, 0.8rem + 0.4cqi, 1.2rem)',
   button: 'clamp(0.95rem, 0.85rem + 0.35cqi, 1.15rem)',
   hint: 'clamp(0.75rem, 0.7rem + 0.22cqi, 0.95rem)',
-}
-
-function readyStatusLabel(item) {
-  if (!item) return null
-  const install = String(item.installStatus || '').toLowerCase()
-  const staging = String(item.stagingLabel || '')
-  if (install === 'staging' || staging.startsWith('Staging')) return 'Staging'
-  if (install === 'not_installed') return 'Not installed'
-  return 'Ready • Verified'
 }
 
 function MetaPill({ label, tone = 'fill' }) {
@@ -171,17 +171,19 @@ export default function HomeTreadmillPage() {
     mediaOptions,
     selectedMediaId,
     setSelectedMediaId,
-    selectedMedia,
     loadMedia,
     sessionActive,
     selected,
     setSelected,
-    handleStart,
     busy,
   } = usePlayerSession()
   const { openMediaSelection } = useMediaSelection()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [dayPass, setDayPass] = useState(null)
+  const [stopOpen, setStopOpen] = useState(false)
+  const [releaseOpen, setReleaseOpen] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const [machines, setMachines] = useState([])
   const [players, setPlayers] = useState([])
   const [library, setLibrary] = useState([])
@@ -217,6 +219,7 @@ export default function HomeTreadmillPage() {
     }
     const nextMachines = detail.data?.venue?.machines || []
     setMachines(nextMachines)
+    setDayPass(detail.data?.venue?.dayPass || null)
     const atVenue = (people.data?.users || []).filter((item) => !item.venueId || item.venueId === venueId)
     setPlayers(atVenue)
     const playing = (sessions.data?.sessions || []).find((session) =>
@@ -229,6 +232,8 @@ export default function HomeTreadmillPage() {
     setLoading(false)
   }, [venueCtx, venueId, loadMedia])
 
+  const commands = useMachineCommands(venueId, () => load({ quiet: true }))
+
   useEffect(() => {
     load({ quiet: false })
   }, [load])
@@ -240,14 +245,13 @@ export default function HomeTreadmillPage() {
   }, [load, venueId, venueReady])
 
   const selectableMedia = useMemo(() => {
+    // Only this household's library can be launched. The catalog adds its pictures and ratings.
+    const catalog = new Map((mediaOptions || []).map((item) => [item.mediaId, item]))
     const byId = new Map()
-    for (const item of mediaOptions || []) {
-      if (item?.mediaId) byId.set(item.mediaId, { ...item })
-    }
     for (const entry of library || []) {
       if (!entry?.mediaId) continue
       if (entry.enabled === false) continue
-      const existing = byId.get(entry.mediaId) || {}
+      const existing = catalog.get(entry.mediaId) || {}
       byId.set(entry.mediaId, {
         ...existing,
         ...entry,
@@ -332,7 +336,18 @@ export default function HomeTreadmillPage() {
   const machineStatus = homeMachineStatus(machine, liveMachine
     ? { ...liveMachine, sessionActive: deviceSessionActive, playerSession }
     : null)
-  const runningSession = sessionActive || deviceSessionActive
+  const runningSession = sessionActive || deviceSessionActive || machineStatus.key === 'operating'
+  const waiting = commands.pending.includes(instanceId)
+  const readiness = [
+    ...idleGateChecklist({}, liveMachine || {})
+      .filter((row) => row.id === 'latch' || row.id === 'tracking')
+      .map((row) => ({
+        id: row.id,
+        label: `${row.id === 'latch' ? 'Safety latch' : 'Tracking'}: ${row.detail}`,
+        tone: row.ok == null ? 'default' : (row.ok ? 'success' : 'error'),
+      })),
+    ...(dayPass?.label ? [{ id: 'day-pass', label: dayPass.label, tone: dayPass.tone || 'default' }] : []),
+  ]
   const cloudRide = !liveMachine || deviceSessionActive ? activeSession : null
   const machineReady = machineStatus.key === 'standby'
   const activePlayers = useMemo(
@@ -440,9 +455,7 @@ export default function HomeTreadmillPage() {
         image: cloudRide?.mediaImage || null,
       }
     }
-    const fromSelection = selectableMedia.find((item) => item.mediaId === selectedMediaId)
-      || selectedMedia
-      || null
+    const fromSelection = selectableMedia.find((item) => item.mediaId === selectedMediaId) || null
     if (fromSelection) return fromSelection
     if (cloudRide?.mediaId) {
       return {
@@ -462,7 +475,6 @@ export default function HomeTreadmillPage() {
   }, [
     selectableMedia,
     selectedMediaId,
-    selectedMedia,
     cloudRide,
     live,
     runningSession,
@@ -478,15 +490,16 @@ export default function HomeTreadmillPage() {
     && machineReady
     && !runningSession
     && !busy
+    && !waiting
     && selected?.userId
-    && selectedMediaId,
+    && selectableMedia.some((item) => item.mediaId === selectedMediaId),
   )
   const launchHint = machine
     ? launchBlockReason(machineStatus, {
       sessionActive: runningSession,
       riderName: playerSession?.displayName || liveMachine?.playerName || selected?.displayName || '',
       hasRider: Boolean(selected?.userId),
-      hasTitle: Boolean(selectedMediaId),
+      hasTitle: selectableMedia.some((item) => item.mediaId === selectedMediaId),
     })
     : ''
 
@@ -512,29 +525,33 @@ export default function HomeTreadmillPage() {
     return () => window.removeEventListener('bandit:session-started', openPending)
   }, [instanceId])
 
+  const machineName = machine?.displayName || 'This treadmill'
+  const title = readyStatus(currentTitle)
+
   const launchSession = async () => {
-    const started = await handleStart()
-    if (started === true) setMachineViewOpen(true)
+    const sent = await commands.ask(instanceId, {
+      type: 'session-start', userId: selected.userId, mediaId: selectedMediaId,
+    }, { machineName, playerName: selected.displayName })
+    if (await sent.answered) setMachineViewOpen(true)
   }
 
-  const openMediaPicker = (options = {}) => {
-    if (runningSession && !options.duringSession) return
-    const rideSessionId = playerSession?.sessionId || cloudRide?.sessionId || activeSession?.sessionId || ''
+  const stopMachine = async () => {
+    setStopOpen(false)
+    setStopping(true)
+    await commands.ask(instanceId, { type: 'safety-stop' }, { machineName })
+    setStopping(false)
+  }
+
+  const openMediaPicker = () => {
+    if (runningSession) return
     openMediaSelection({
       media: selectableMedia,
       selectedMediaId,
       venueName: venue?.name || '',
       policyProfile: venue?.policyProfile || 'home',
       testIdPrefix: 'home-media-select',
-      onSelect: async (item) => {
-        if (!item?.mediaId) return
-        setSelectedMediaId(item.mediaId)
-        if (options.duringSession && rideSessionId && item.mediaId !== (playerSession?.mediaId || cloudRide?.mediaId)) {
-          const result = await switchSessionTitle(rideSessionId, { mediaId: item.mediaId })
-          if (result.error) {
-            setError(result.error?.message || result.error?.error || result.error || 'Could not switch title')
-          }
-        }
+      onSelect: (item) => {
+        if (item?.mediaId) setSelectedMediaId(item.mediaId)
       },
     })
   }
@@ -548,14 +565,13 @@ export default function HomeTreadmillPage() {
         venueId={venueId}
         instanceId={instanceId}
         live={live}
-        onSwitchTitle={() => openMediaPicker({ duringSession: true })}
+        commands={commands}
       />
     )
   }
 
   return (
     <PageScaffold
-      eyebrow="Individual Dashboard (Household / Home Mode)"
       title="My Home Treadmill"
       tone="immersive"
       fill
@@ -573,6 +589,7 @@ export default function HomeTreadmillPage() {
         }}
       >
         {error ? <Alert severity="error" sx={{ flexShrink: 0 }}>{error}</Alert> : null}
+        <MachineNotes notes={commands.notes} onClose={commands.clear} testId="home-command-note" />
 
         <Box
           component="article"
@@ -610,6 +627,8 @@ export default function HomeTreadmillPage() {
               direction="row"
               alignItems="flex-start"
               spacing={2}
+              useFlexGap
+              flexWrap="wrap"
               data-testid="home-machine-heading"
               sx={{
                 flexShrink: 0,
@@ -645,6 +664,38 @@ export default function HomeTreadmillPage() {
                   <Typography data-testid="home-launch-hint" sx={{ color: MUTED, fontSize: TYPE.hint, maxWidth: '46ch', lineHeight: 1.35 }}>
                     {launchHint}
                   </Typography>
+                ) : null}
+                <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" data-testid="home-readiness" sx={{ pt: 0.5 }}>
+                  {readiness.map((item) => (
+                    <Chip key={item.id} size="small" variant="outlined" color={item.tone} label={item.label} data-testid={`home-ready-${item.id}`} />
+                  ))}
+                </Stack>
+              </Stack>
+              <Stack direction="row" spacing={1} sx={{ ml: 'auto' }}>
+                {caps.runsMachines && machineStatus.remoteStopAvailable ? (
+                  <Button
+                    color="error"
+                    variant="contained"
+                    startIcon={<StopIcon />}
+                    disabled={stopping}
+                    onClick={() => setStopOpen(true)}
+                    sx={{ minHeight: 44, fontWeight: 700 }}
+                    data-testid="home-safety-stop"
+                  >
+                    {stopping ? 'Sending stop' : 'Safety Stop'}
+                  </Button>
+                ) : null}
+                {caps.runsMachines && machineStatus.key === 'safety_stop' && liveMachine?.linkUp === true ? (
+                  <Button
+                    color="success"
+                    variant="contained"
+                    disabled={waiting}
+                    onClick={() => setReleaseOpen(true)}
+                    sx={{ minHeight: 44, fontWeight: 700 }}
+                    data-testid="home-safety-start"
+                  >
+                    Safety Start
+                  </Button>
                 ) : null}
               </Stack>
             </Stack>
@@ -819,14 +870,14 @@ export default function HomeTreadmillPage() {
                           pl: 1,
                           pr: 1.5,
                           borderRadius: 999,
-                          bgcolor: 'rgba(46, 204, 154, 0.16)',
-                          color: '#3ddc97',
+                          bgcolor: title.ready ? 'rgba(46, 204, 154, 0.16)' : 'rgba(255,255,255,0.08)',
+                          color: title.ready ? '#3ddc97' : '#cfd8dc',
                           fontSize: TYPE.meta,
                           fontWeight: 700,
                         }}
                       >
-                        <CheckCircleIcon sx={{ fontSize: TYPE.body, color: '#3ddc97' }} />
-                        {readyStatusLabel(currentTitle) || 'Ready • Verified'}
+                        {title.ready ? <CheckCircleIcon sx={{ fontSize: TYPE.body }} /> : <HelpOutlineIcon sx={{ fontSize: TYPE.body }} />}
+                        {title.label}
                       </Box>
                     </Stack>
                 </Box>
@@ -848,7 +899,7 @@ export default function HomeTreadmillPage() {
                         size="small"
                         variant="text"
                         onClick={() => openMenu('venue-machines')}
-                        sx={{ minHeight: 36 }}
+                        sx={{ minHeight: 44 }}
                         data-testid="home-open-machines"
                       >
                         All machines
@@ -909,7 +960,7 @@ export default function HomeTreadmillPage() {
                         '&:hover': { bgcolor: '#00e6b8' },
                       }}
                     >
-                      Launch Session
+                      {waiting ? 'Waiting for the treadmill' : 'Launch Session'}
                     </Button>
                   </Stack>
                 </Stack>
@@ -1012,7 +1063,7 @@ export default function HomeTreadmillPage() {
                           onClick={() => selectHouseholdPlayer(player)}
                           sx={{
                             minWidth: 72,
-                            minHeight: 'clamp(2rem, 1.6rem + 0.8cqi, 2.5rem)',
+                            minHeight: 44,
                             textTransform: 'none',
                             borderRadius: '8px',
                             borderColor: 'rgba(255,255,255,0.22)',
@@ -1048,6 +1099,30 @@ export default function HomeTreadmillPage() {
         mediaName={titleName}
         testIdPrefix="home-title-reviews"
       />
+      <SafetyStopConfirmDialog open={stopOpen} targetLabel={machineName} onCancel={() => setStopOpen(false)} onConfirm={stopMachine} />
+      <Dialog open={releaseOpen} onClose={() => setReleaseOpen(false)} aria-labelledby="home-release-title">
+        <DialogTitle id="home-release-title">Release the safety stop?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            The treadmill can move again once the stop is released. Check that the Player is safe and the deck is clear first.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setReleaseOpen(false)} sx={{ minHeight: 44 }}>Cancel</Button>
+          <Button
+            color="success"
+            variant="contained"
+            sx={{ minHeight: 44 }}
+            data-testid="home-release-confirm"
+            onClick={() => {
+              setReleaseOpen(false)
+              commands.ask(instanceId, { type: 'safety-start' }, { machineName })
+            }}
+          >
+            Release stop
+          </Button>
+        </DialogActions>
+      </Dialog>
     </PageScaffold>
   )
 }

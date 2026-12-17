@@ -4,10 +4,16 @@ import {
   AccordionDetails,
   AccordionSummary,
   Alert,
+  Autocomplete,
   Box,
   Button,
   Chip,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   Divider,
   Checkbox,
   FormControl,
@@ -19,7 +25,6 @@ import {
   ListSubheader,
   MenuItem,
   Select,
-  Slider,
   Stack,
   Switch,
   TextField,
@@ -39,8 +44,27 @@ import PageScaffold from '../../components/shared/PageScaffold'
 import { useAuth } from '../../auth/useAuth'
 import { cloudCapabilities } from '../../auth/rolePermissions'
 import {
+  STEP_MARKS,
+  appliesToMode,
+  createRunLoop,
+  findStartedRun,
+  lastEventSec,
+  requestCutOff,
+  runAbandoned,
+  runEnded,
+  runIsMoving,
+  runNotice,
+  runProgress,
+  runTakesCommands,
+  settingSections,
+  statusColor,
+  statusWord,
+  targetsForMode,
+} from './venueSimulatorRun'
+import {
   controlVenueSimulatorRun,
   deleteVenueSimulatorConfig,
+  getVenueSimulatorRun,
   injectVenueSimulatorEvent,
   listVenueSimulatorConfigs,
   listVenueSimulatorRuns,
@@ -70,17 +94,12 @@ const INJECT_ACTIONS = [
   { action: 'refresh_presence', label: 'Ping fleet' },
 ]
 
-/** How often the console advances a live run. */
-const TICK_INTERVAL_MS = 1000
-/** Failed ticks before the console stops advancing and hands back to the operator. */
-const TICK_MAX_FAILURES = 5
-/** Longest gap the backoff will wait between retries. */
-const TICK_BACKOFF_CEILING_MS = 15000
-
-function appliesToMode(entry, modeId) {
-  if (!entry?.modes || !entry.modes.length) return true
-  return entry.modes.includes(modeId)
-}
+const DEFAULT_SPEEDS = [1, 5, 10, 30, 60, 120, 300]
+const CLOCKS = [
+  { value: 'accelerated', label: 'Accelerated' },
+  { value: 'realtime', label: 'Real time' },
+  { value: 'stepped', label: 'Stepped' },
+]
 
 function getByPath(obj, path) {
   return path.split('.').reduce((acc, key) => (acc == null ? undefined : acc[key]), obj)
@@ -111,25 +130,11 @@ function deepMerge(base, over) {
   return out
 }
 
-function groupCatalog(fieldCatalog) {
-  const sections = []
-  const map = new Map()
-  for (const field of fieldCatalog || []) {
-    if (!map.has(field.section)) {
-      const entry = { section: field.section, fields: [] }
-      map.set(field.section, entry)
-      sections.push(entry)
-    }
-    map.get(field.section).fields.push(field)
-  }
-  return sections
-}
-
 function formatSimClock(ms) {
   const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  const pad = (n) => String(n).padStart(2, '0')
+  const h = Math.floor(total / 3600)
+  return `${h ? `${h}:` : ''}${pad(Math.floor(total / 60) % 60)}:${pad(total % 60)}`
 }
 
 function FieldHelp({ text }) {
@@ -238,10 +243,13 @@ function ModeCard({ mode, selected, onSelect }) {
     <Box
       component="button"
       type="button"
+      aria-pressed={selected}
       onClick={() => onSelect(mode.modeId)}
       data-testid={`sim-mode-${mode.modeId}`}
       sx={{
         textAlign: 'left',
+        color: 'text.primary',
+        font: 'inherit',
         cursor: 'pointer',
         border: '1px solid',
         borderColor: selected ? mode.color : 'divider',
@@ -250,7 +258,7 @@ function ModeCard({ mode, selected, onSelect }) {
           : 'rgba(255,255,255,0.02)',
         borderRadius: 2,
         p: 1.75,
-        minHeight: 112,
+        minHeight: 88,
         transition: 'transform 180ms ease, border-color 180ms ease, background 180ms ease',
         transform: selected ? 'translateY(-2px)' : 'none',
         boxShadow: selected ? `0 10px 28px ${mode.color}33` : 'none',
@@ -260,9 +268,6 @@ function ModeCard({ mode, selected, onSelect }) {
         },
       }}
     >
-      <Typography variant="overline" sx={{ color: mode.color, letterSpacing: 1.2, fontWeight: 700 }}>
-        {mode.modeId.replace('_', ' ')}
-      </Typography>
       <Typography variant="subtitle1" sx={{ fontWeight: 800, lineHeight: 1.2, mb: 0.5 }}>
         {mode.label}
       </Typography>
@@ -293,7 +298,7 @@ function Timeline({ script, simElapsedMs, accent }) {
       <Stack spacing={0.75} sx={{ maxHeight: 280, overflow: 'auto', pr: 0.5 }}>
         {events.map((evt) => {
           const due = (evt.atSec * 1000) <= (simElapsedMs || 0)
-          const tone = evt.status === 'done' ? 'success' : evt.status === 'failed' ? 'error' : due ? 'warning' : 'default'
+          const tone = evt.status === 'done' ? 'success' : evt.status === 'failed' ? 'error' : evt.status === 'pending' && due ? 'warning' : 'default'
           return (
             <Stack
               key={evt.eventId}
@@ -311,7 +316,7 @@ function Timeline({ script, simElapsedMs, accent }) {
                 transition: 'opacity 200ms ease, background 200ms ease',
               }}
             >
-              <Typography variant="caption" sx={{ fontFamily: 'monospace', width: 44, flexShrink: 0 }}>
+              <Typography variant="caption" sx={{ fontFamily: 'monospace', width: 56, flexShrink: 0 }}>
                 {formatSimClock(evt.atSec * 1000)}
               </Typography>
               <Typography variant="body2" sx={{ flex: 1, fontWeight: 600 }}>
@@ -326,17 +331,91 @@ function Timeline({ script, simElapsedMs, accent }) {
   )
 }
 
+/** What each step of the run reported, with the failures first. */
+function StepList({ run }) {
+  const steps = [...(run.steps || [])].reverse().sort((a, b) => (b.status === 'fail') - (a.status === 'fail'))
+  if (!steps.length) return null
+  return (
+    <Box>
+      <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 0.75 }}>Results</Typography>
+      <Stack
+        spacing={0.75}
+        sx={{ maxHeight: 260, overflow: 'auto' }}
+        data-testid="venue-simulator-steps"
+        tabIndex={0}
+        role="region"
+        aria-label="Run results"
+      >
+        {steps.map((s, index) => {
+          const mark = STEP_MARKS[s.status] || { label: s.status, color: 'default' }
+          return (
+            <Stack key={`${s.stepId}-${steps.length - index}`} direction="row" spacing={1} alignItems="flex-start">
+              <Chip size="small" label={mark.label} color={mark.color} sx={{ minWidth: 68, flexShrink: 0 }} />
+              <Typography variant="body2" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                {s.detail}
+                <Typography component="span" variant="caption" color="text.secondary">
+                  {` · ${s.stepId}${s.requirementId ? ` ${s.requirementId}` : ''}`}
+                </Typography>
+              </Typography>
+            </Stack>
+          )
+        })}
+      </Stack>
+    </Box>
+  )
+}
+
+function MachineList({ run }) {
+  const machines = run.devices || []
+  if (!machines.length) return null
+  return (
+    <Box data-testid="venue-simulator-machines">
+      <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 0.75 }}>{`Simulated machines · ${machines.length}`}</Typography>
+      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ maxHeight: 120, overflow: 'auto' }}>
+        {machines.map((m) => (
+          <Chip key={m.instanceId} size="small" variant="outlined" label={m.displayName || m.instanceId} title={m.instanceId} />
+        ))}
+      </Stack>
+    </Box>
+  )
+}
+
+function RemovalDialog({ request, onClose, onConfirm }) {
+  const stopping = request?.kind === 'stop'
+  return (
+    <Dialog open={Boolean(request)} onClose={onClose} aria-labelledby="sim-removal-title" data-testid="venue-simulator-confirm">
+      <DialogTitle id="sim-removal-title">{stopping ? 'Stop this run?' : 'Remove this run’s records?'}</DialogTitle>
+      <DialogContent>
+        <DialogContentText>
+          {`The players, bookings, sessions, and machines that ${request?.run?.runId} made at ${request?.run?.venueId} are deleted, and what it changed is put back. This cannot be undone.`}
+          {stopping ? ' To look at them first, keep the records and remove them later from Recent runs.' : ''}
+        </DialogContentText>
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: 'wrap', gap: 1 }}>
+        <Button onClick={onClose} sx={{ minHeight: 44 }}>Cancel</Button>
+        {stopping ? <Button onClick={() => onConfirm({ keepRecords: true })} sx={{ minHeight: 44 }}>Stop and keep records</Button> : null}
+        <Button color="error" variant="contained" onClick={() => onConfirm({})} sx={{ minHeight: 44 }} data-testid="venue-simulator-confirm-remove">
+          {stopping ? 'Stop and remove records' : 'Remove records'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  )
+}
+
 export default function VenueSimulatorPage() {
   const { user } = useAuth()
   const canUse = cloudCapabilities(user).cloudAdmin
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [note, setNote] = useState('')
+  const [notice, setNotice] = useState(null)
   const [presets, setPresets] = useState([])
   const [fieldCatalog, setFieldCatalog] = useState([])
   const [defaultConfig, setDefaultConfig] = useState(null)
   const [modeDirectors, setModeDirectors] = useState(MODE_FALLBACK)
   const [runs, setRuns] = useState([])
+  const [targets, setTargets] = useState([])
+  const [speeds, setSpeeds] = useState(DEFAULT_SPEEDS)
+  const [removal, setRemoval] = useState(null)
   const [savedConfigs, setSavedConfigs] = useState([])
   const [modeId, setModeId] = useState('booking')
   const [presetId, setPresetId] = useState('booking.happy-path')
@@ -347,12 +426,13 @@ export default function VenueSimulatorPage() {
   const [clockMode, setClockMode] = useState('accelerated')
   const [busy, setBusy] = useState('')
   const [liveRun, setLiveRun] = useState(null)
-  const [expanded, setExpanded] = useState(['Target', 'Fleet', 'Booking / check-in', 'Execution'])
+  const [expanded, setExpanded] = useState(['Fleet'])
 
   const sections = useMemo(
-    () => groupCatalog((fieldCatalog || []).filter((field) => appliesToMode(field, modeId))),
+    () => settingSections(fieldCatalog, modeId),
     [fieldCatalog, modeId],
   )
+  const venueOptions = useMemo(() => targetsForMode(targets, modeId), [targets, modeId])
   const activeModeId = liveRun?.profile || modeId
   const injectActions = useMemo(
     () => INJECT_ACTIONS.filter((item) => appliesToMode(item, activeModeId)),
@@ -372,14 +452,11 @@ export default function VenueSimulatorPage() {
     [savedConfigs, presets, modeId],
   )
   const selectedPreset = presets.find((p) => p.presetId === presetId)
-  const isLive = liveRun && ['live', 'paused'].includes(liveRun.status)
+  const isLive = runTakesCommands(liveRun)
+  const isBatch = config?.execution?.mode === 'batch'
+  const unfinished = Boolean(liveRun) && !runEnded(liveRun) && !runAbandoned(liveRun)
   const simMs = liveRun?.clock?.simElapsedMs || 0
-  const progress = useMemo(() => {
-    const events = liveRun?.script?.events || []
-    if (!events.length) return 0
-    const done = events.filter((e) => e.status === 'done' || e.status === 'failed').length
-    return Math.round((done / events.length) * 100)
-  }, [liveRun])
+  const progress = runProgress(liveRun)
 
   const applyPreset = useCallback((id, defaults, list) => {
     const preset = list.find((p) => p.presetId === id)
@@ -400,7 +477,7 @@ export default function VenueSimulatorPage() {
     ])
     setLoading(false)
     if (sc.error) {
-      setError(sc.error?.message || sc.error?.error || sc.error || 'Could not load simulator catalog')
+      setError(sc.error || 'Could not load simulator catalog')
       return
     }
     const catalog = sc.data?.fieldCatalog || []
@@ -410,9 +487,12 @@ export default function VenueSimulatorPage() {
     setDefaultConfig(defaults)
     setPresets(presetList)
     setModeDirectors(sc.data?.modeDirectors?.length ? sc.data.modeDirectors : MODE_FALLBACK)
-    setRuns(rn.data?.runs || [])
+    const rows = rn.data?.runs || []
+    setRuns(rows)
+    setTargets(sc.data?.targets || [])
+    if (sc.data?.speeds?.length) setSpeeds(sc.data.speeds)
     setSavedConfigs(cf.error ? [] : (cf.data?.configs || []))
-    const active = (rn.data?.runs || []).find((r) => ['live', 'paused'].includes(r.status))
+    const active = rows.find((r) => !runEnded(r) && !runAbandoned(r))
     if (active) {
       setLiveRun(active)
       if (active.profile) setModeId(active.profile)
@@ -446,13 +526,13 @@ export default function VenueSimulatorPage() {
         },
         execution: {
           ...(active.config?.execution || {}),
-          mode: 'live',
           clockMode: playbookClock,
           speed: playbookSpeed,
         },
       }))
     } else {
-      setLiveRun(null)
+      // Keep showing the run that just ended: its results say what happened.
+      setLiveRun((prev) => (prev && rows.find((r) => r.runId === prev.runId)) || null)
       setConfig((prev) => {
         if (prev || !defaults) return prev
         const initialId = presetList.find((p) => p.presetId === 'booking.happy-path')?.presetId || presetList[0]?.presetId || 'custom'
@@ -469,87 +549,27 @@ export default function VenueSimulatorPage() {
 
   useEffect(() => { load() }, [load])
 
-  /**
-   * Refresh the live run while this page is open.
-   *
-   * The API schedules the next tick itself after start, resume, and each advance, so
-   * closing this page does not hold the run. This loop still ticks while the tab is
-   * visible: it updates the screen, and a tick that lands restarts the server chain if
-   * that chain has stopped. It does not hammer a failing tick, and it does not run while
-   * the tab is hidden.
-   */
+  // A live run moves on the server. These requests keep this page up to date, and restart the server
+  // side of the run if it has gone quiet.
+  const moving = runIsMoving(liveRun) && !runAbandoned(liveRun)
+  const watchedId = moving ? liveRun.runId : null
+  const watchedBatch = liveRun?.executionMode === 'batch'
   useEffect(() => {
-    if (!isLive || liveRun?.clock?.clockMode === 'stepped' || liveRun?.status === 'paused') return undefined
-    let cancelled = false
-    let inFlight = false
-    let failures = 0
-    let timer = null
-
-    const schedule = (delayMs) => {
-      if (cancelled) return
-      timer = setTimeout(run, delayMs)
-    }
-
-    async function run() {
-      if (cancelled || inFlight || !liveRun?.runId) return
-      if (typeof document !== 'undefined' && document.hidden) {
-        // Hold until the tab is visible again; visibilitychange restarts the loop.
-        return
-      }
-      inFlight = true
-      try {
-        const res = await tickVenueSimulatorRun(liveRun.runId)
-        if (cancelled) return
-        if (res.error) {
-          failures += 1
-          const message = res.error?.message || res.error?.error || res.error || 'Live tick failed'
-          if (failures >= TICK_MAX_FAILURES) {
-            setError(`${message} — stopped advancing the run after ${failures} failed ticks.`
-              + ' Use Resume or Step to try again.')
-            return
-          }
-          setError(`${message} (retrying)`)
-          // Back off so a durable failure cannot become a one-per-second error loop.
-          schedule(Math.min(TICK_BACKOFF_CEILING_MS, TICK_INTERVAL_MS * (2 ** failures)))
-          return
-        }
-        failures = 0
-        setError('')
-        setLiveRun(res.data?.run || null)
-        if (res.data?.tickBusy) {
-          // Another tab, or a tick still in flight, holds the run's lease. Wait it out
-          // instead of polling once a second into a response that cannot advance anything;
-          // the server reports how long the lease has left.
-          const left = Number(res.data.retryAfterMs) || TICK_INTERVAL_MS
-          schedule(Math.min(TICK_BACKOFF_CEILING_MS, Math.max(TICK_INTERVAL_MS, left)))
-          return
-        }
-        if (['passed', 'failed', 'stopped'].includes(res.data?.run?.status)) {
-          setNote(`Live run ${res.data.run.status}`)
-          await load()
-          return
-        }
-        schedule(TICK_INTERVAL_MS)
-      } finally {
-        inFlight = false
-      }
-    }
-
-    const onVisible = () => {
-      if (!cancelled && !document.hidden && !timer) run()
-    }
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', onVisible)
-    }
-    run()
-    return () => {
-      cancelled = true
-      if (timer) clearTimeout(timer)
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onVisible)
-      }
-    }
-  }, [isLive, liveRun?.runId, liveRun?.status, liveRun?.clock?.clockMode, load])
+    if (!watchedId) return undefined
+    return createRunLoop({
+      ask: async () => {
+        const res = await (watchedBatch ? getVenueSimulatorRun(watchedId) : tickVenueSimulatorRun(watchedId))
+        if (!res.error && runAbandoned(res.data?.run)) return { error: 'This run did not finish on the server. Remove it and start again.' }
+        return res
+      },
+      onRun: setLiveRun,
+      onError: setError,
+      onEnd: (run) => {
+        setNotice(runNotice(run))
+        load()
+      },
+    })
+  }, [watchedId, watchedBatch, load])
 
   const playbookValue = selectedSavedId ? `saved:${selectedSavedId}` : `preset:${presetId}`
   const playbookHelp = selectedSavedId
@@ -565,7 +585,7 @@ export default function VenueSimulatorPage() {
       applyPreset(first.presetId, defaultConfig, presets)
       setConfig((prev) => deepMerge(prev || defaultConfig, {
         target: { expectedProfile: nextMode },
-        execution: { mode: 'live', clockMode, speed },
+        execution: { mode: config?.execution?.mode || 'live', clockMode, speed },
       }))
     } else if (config) {
       setConfig((prev) => setByPath(prev, 'target.expectedProfile', nextMode))
@@ -590,34 +610,39 @@ export default function VenueSimulatorPage() {
     setConfig((prev) => setByPath(prev || defaultConfig || {}, path, value))
   }
 
-  async function onStartLive() {
+  async function onStart() {
     if (!config) return
     setBusy('start')
     setError('')
-    setNote('')
+    setNotice(null)
     const timing = playbookTiming()
-    const payloadConfig = deepMerge(config, {
-      target: { ...config.target, expectedProfile: modeId },
-      execution: { mode: 'live', clockMode: timing.clockMode, speed: timing.speed },
-    })
+    const execution = { mode: isBatch ? 'batch' : 'live', ...timing }
+    const venueId = String(config.target?.venueId || '').trim()
+    const sentAt = Date.now()
     const res = await startVenueSimulatorRun({
       presetId,
       scenarioId: presetId,
       configId: selectedSavedId || undefined,
-      venueId: payloadConfig.target?.venueId,
-      machineCount: payloadConfig.fleet?.machineCount,
-      executionMode: 'live',
+      venueId,
+      executionMode: execution.mode,
       clockMode: timing.clockMode,
       speed: timing.speed,
-      config: payloadConfig,
+      config: deepMerge(config, { target: { venueId, expectedProfile: modeId }, execution }),
     })
+    let run = res.data?.run || null
+    if (requestCutOff(res)) {
+      // Setting up a large run can outlast the request. The run carries on, so find it. The server
+      // clock may be a little behind this one.
+      const listed = await listVenueSimulatorRuns()
+      run = findStartedRun(listed.data?.runs, venueId, sentAt - 15_000)
+    }
     setBusy('')
-    if (res.error) {
-      setError(res.error?.message || res.error?.error || res.error || 'Start failed')
+    if (!run) {
+      setError(res.error || 'Start failed')
       return
     }
-    setLiveRun(res.data?.run || null)
-    setNote(`Live director started · ${res.data?.run?.script?.title || 'run'}`)
+    setLiveRun(run)
+    setNotice(runNotice(run))
     await load()
   }
 
@@ -627,11 +652,14 @@ export default function VenueSimulatorPage() {
     const res = await controlVenueSimulatorRun(liveRun.runId, { action, ...extra })
     setBusy('')
     if (res.error) {
-      setError(res.error?.message || res.error?.error || res.error || 'Control failed')
+      setError(res.error || 'Control failed')
       return
     }
     setLiveRun(res.data?.run || null)
-    if (action !== 'setSpeed' && extra.clockMode) setClockMode(extra.clockMode)
+    if (runEnded(res.data?.run)) {
+      setNotice(runNotice(res.data?.run))
+      await load()
+    }
   }
 
   async function onInject(action) {
@@ -640,26 +668,37 @@ export default function VenueSimulatorPage() {
     const res = await injectVenueSimulatorEvent(liveRun.runId, { action })
     setBusy('')
     if (res.error) {
-      setError(res.error?.message || res.error?.error || res.error || 'Inject failed')
+      setError(res.error || 'Inject failed')
       return
     }
-    setLiveRun(res.data?.run || null)
-    setNote(`Injected ${action}`)
+    const run = res.data?.run || null
+    setLiveRun(run)
+    if (runEnded(run)) {
+      setNotice(runNotice(run))
+      await load()
+      return
+    }
+    const last = (run?.log || []).at(-1)
+    const label = INJECT_ACTIONS.find((item) => item.action === action)?.label || action
+    setNotice({
+      severity: { done: 'success', failed: 'error' }[last?.state] || 'info',
+      text: `${label}: ${last?.detail || res.data?.message || ''}`,
+    })
   }
 
-  async function onStopLive() {
+  async function onStopLive({ keepRecords = false } = {}) {
     if (!liveRun?.runId) return
     setBusy('stop')
-    const res = await stopVenueSimulatorRun(liveRun.runId)
+    const res = await stopVenueSimulatorRun(liveRun.runId, keepRecords ? { keepRecords } : {})
     setBusy('')
     if (res.error) {
-      setError(res.error?.message || res.error || 'Stop failed')
+      setError(res.error || 'Stop failed')
       return
     }
     setLiveRun(res.data?.run || null)
     // Stop removes the run's records so the next run on this venue starts from a known
     // baseline. A big run can leave some behind; the server says how many.
-    setNote(res.data?.message || 'Live run stopped')
+    setNotice({ severity: res.data?.complete === false ? 'warning' : 'success', text: res.data?.message || 'Run stopped' })
     await load()
   }
 
@@ -670,13 +709,13 @@ export default function VenueSimulatorPage() {
     const res = await resetVenueSimulatorRunFully(runId)
     setBusy('')
     if (res.error) {
-      setError(res.error?.message || res.error || 'Reset failed')
+      setError(res.error || 'Reset failed')
       return
     }
     if (liveRun?.runId === runId) setLiveRun(null)
-    setNote(res.data?.exhausted
-      ? `Reset of ${runId} is still finishing; run it again`
-      : `Removed records for ${runId}`)
+    setNotice(res.data?.exhausted
+      ? { severity: 'warning', text: `Some records of ${runId} are left. Remove it again.` }
+      : { severity: 'success', text: `Removed the records of ${runId}` })
     await load()
   }
 
@@ -698,17 +737,17 @@ export default function VenueSimulatorPage() {
       presetId,
       config: deepMerge(config, {
         target: { expectedProfile: modeId },
-        execution: { mode: 'live', clockMode: timing.clockMode, speed: timing.speed },
+        execution: { mode: isBatch ? 'batch' : 'live', ...timing },
       }),
     })
     setBusy('')
     if (res.error) {
-      setError(res.error?.message || res.error || 'Save failed')
+      setError(res.error || 'Save failed')
       return
     }
     setSelectedSavedId(res.data?.config?.configId || '')
     setConfigName(res.data?.config?.name || name)
-    setNote(`Saved “${res.data?.config?.name || name}”`)
+    setNotice({ severity: 'success', text: `Saved “${res.data?.config?.name || name}”` })
     await load()
   }
 
@@ -718,12 +757,12 @@ export default function VenueSimulatorPage() {
     const res = await deleteVenueSimulatorConfig(selectedSavedId)
     setBusy('')
     if (res.error) {
-      setError(res.error?.message || res.error || 'Delete failed')
+      setError(res.error || 'Delete failed')
       return
     }
     setSelectedSavedId('')
     setConfigName('')
-    setNote('Saved configuration deleted')
+    setNotice({ severity: 'success', text: 'Saved configuration deleted' })
     await load()
   }
 
@@ -740,8 +779,10 @@ export default function VenueSimulatorPage() {
     if (loaded?.execution?.clockMode) setClockMode(loaded.execution.clockMode)
     const profile = saved.config?.target?.expectedProfile || presets.find((p) => p.presetId === saved.presetId)?.profile
     if (profile) setModeId(profile)
-    setNote(`Loaded “${saved.name}”`)
+    setNotice({ severity: 'success', text: `Loaded “${saved.name}”` })
   }
+
+  const venueId = String(config?.target?.venueId || '')
 
   if (!canUse) {
     return (
@@ -757,7 +798,24 @@ export default function VenueSimulatorPage() {
       description="Direct realtime venue operations by mode — watch the grid, queue, and machines respond as the script plays."
     >
       {error ? <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{String(error)}</Alert> : null}
-      {note ? <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNote('')}>{note}</Alert> : null}
+      {notice ? (
+        <Alert severity={notice.severity} sx={{ mb: 2 }} onClose={() => setNotice(null)} data-testid="venue-simulator-notice">
+          {notice.text}
+          {(notice.lines || []).slice(0, 6).map((line, index) => (
+            <Typography key={`${index}-${line}`} variant="body2">{line}</Typography>
+          ))}
+        </Alert>
+      ) : null}
+      <RemovalDialog
+        request={removal}
+        onClose={() => setRemoval(null)}
+        onConfirm={(options) => {
+          const { kind, run } = removal
+          setRemoval(null)
+          if (kind === 'stop') onStopLive(options)
+          else onReset(run.runId)
+        }}
+      />
 
       <Box
         sx={{
@@ -771,9 +829,6 @@ export default function VenueSimulatorPage() {
       >
         <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" spacing={1} sx={{ mb: 1.5 }}>
           <Box>
-            <Typography variant="overline" sx={{ color: mode.color, fontWeight: 700, letterSpacing: 1.4 }}>
-              Operational director
-            </Typography>
             <Typography variant="h5" sx={{ fontWeight: 800, letterSpacing: '-0.02em' }}>
               Rehearse {mode.label}
             </Typography>
@@ -781,10 +836,6 @@ export default function VenueSimulatorPage() {
               Watch: {(mode.watch || []).join(' · ')}
             </Typography>
           </Box>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <Chip label={clockMode} size="small" />
-            <Chip label={`${Number(config?.execution?.speed) || speed}×`} size="small" color="primary" variant="outlined" />
-          </Stack>
         </Stack>
         <Box
           sx={{
@@ -843,41 +894,96 @@ export default function VenueSimulatorPage() {
                 <FieldHelp text={playbookHelp} />
               </FormControl>
 
+              <Autocomplete
+                freeSolo
+                options={venueOptions}
+                getOptionLabel={(option) => (typeof option === 'string' ? option : option.venueId)}
+                isOptionEqualToValue={(option, value) => option.venueId === (value?.venueId ?? value)}
+                filterOptions={(options, { inputValue }) => {
+                  const typed = inputValue.trim().toLowerCase()
+                  // The box already holds a venue when it opens: offer them all.
+                  if (!typed || options.some((o) => o.venueId.toLowerCase() === typed)) return options
+                  return options.filter((o) => `${o.name} ${o.venueId}`.toLowerCase().includes(typed))
+                }}
+                value={venueId}
+                inputValue={venueId}
+                onInputChange={(_, value) => patchField('target.venueId', value)}
+                renderOption={({ key, ...props }, option) => (
+                  <li key={option.venueId} {...props}>
+                    <Box>
+                      <Typography variant="body2">{option.name}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {[
+                          option.venueId,
+                          option.exists ? null : 'made by the run',
+                          option.activeRun ? `in use by ${option.activeRun.runId}` : null,
+                        ].filter(Boolean).join(' · ')}
+                      </Typography>
+                    </Box>
+                  </li>
+                )}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    size="small"
+                    label="Venue"
+                    helperText="Pick a test venue, or type a new ID and the run makes the venue. Customer venues are not offered."
+                    FormHelperTextProps={{ sx: { mx: 0, mt: 0.5, lineHeight: 1.35 } }}
+                    inputProps={{ ...params.inputProps, 'data-testid': 'sim-field-target.venueId' }}
+                  />
+                )}
+              />
+
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
                 <FormControl size="small" fullWidth>
-                  <InputLabel id="sim-clock-label">Clock</InputLabel>
+                  <InputLabel id="sim-run-type-label">Run type</InputLabel>
                   <Select
-                    labelId="sim-clock-label"
-                    label="Clock"
-                    value={config?.execution?.clockMode || clockMode}
-                    onChange={(e) => {
-                      setClockMode(e.target.value)
-                      patchField('execution.clockMode', e.target.value)
-                    }}
+                    labelId="sim-run-type-label"
+                    label="Run type"
+                    value={isBatch ? 'batch' : 'live'}
+                    onChange={(e) => patchField('execution.mode', e.target.value)}
+                    data-testid="venue-simulator-run-type"
                   >
-                    <MenuItem value="accelerated">Accelerated</MenuItem>
-                    <MenuItem value="realtime">Realtime</MenuItem>
-                    <MenuItem value="stepped">Stepped</MenuItem>
+                    <MenuItem value="live">Live</MenuItem>
+                    <MenuItem value="batch">Batch</MenuItem>
                   </Select>
-                  <FieldHelp text="How time advances: faster than real life, wall-clock, or only when you click Step." />
+                  <FieldHelp text={isBatch ? 'Plays every step at once and shows the result.' : 'Plays timed steps you can watch and control.'} />
                 </FormControl>
-                <Box sx={{ flex: 1, px: 1 }}>
-                  <Typography variant="caption" color="text.secondary">Speed {Number(config?.execution?.speed) || speed}×</Typography>
-                  <Slider
-                    min={1}
-                    max={60}
-                    step={null}
-                    marks={[{ value: 1 }, { value: 5 }, { value: 10 }, { value: 30 }, { value: 60 }]}
-                    value={Number(config?.execution?.speed) || speed}
-                    disabled={(config?.execution?.clockMode || clockMode) === 'stepped'}
-                    onChange={(_, v) => {
-                      setSpeed(v)
-                      patchField('execution.speed', v)
-                    }}
-                    valueLabelDisplay="auto"
-                  />
-                  <FieldHelp text="How fast the script plays when the clock is accelerated." />
-                </Box>
+                {isBatch ? null : (
+                  <FormControl size="small" fullWidth>
+                    <InputLabel id="sim-clock-label">Clock</InputLabel>
+                    <Select
+                      labelId="sim-clock-label"
+                      label="Clock"
+                      value={playbookTiming().clockMode}
+                      onChange={(e) => {
+                        setClockMode(e.target.value)
+                        patchField('execution.clockMode', e.target.value)
+                      }}
+                    >
+                      {CLOCKS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                    </Select>
+                    <FieldHelp text="Stepped moves only when you press Step." />
+                  </FormControl>
+                )}
+                {isBatch || playbookTiming().clockMode !== 'accelerated' ? null : (
+                  <FormControl size="small" fullWidth>
+                    <InputLabel id="sim-speed-label">Speed</InputLabel>
+                    <Select
+                      labelId="sim-speed-label"
+                      label="Speed"
+                      value={speeds.includes(playbookTiming().speed) ? playbookTiming().speed : ''}
+                      onChange={(e) => {
+                        setSpeed(e.target.value)
+                        patchField('execution.speed', e.target.value)
+                      }}
+                      data-testid="venue-simulator-speed"
+                    >
+                      {speeds.map((v) => <MenuItem key={v} value={v}>{`${v}×`}</MenuItem>)}
+                    </Select>
+                    <FieldHelp text="Simulated seconds in each real second." />
+                  </FormControl>
+                )}
               </Stack>
 
               <TextField
@@ -897,12 +1003,12 @@ export default function VenueSimulatorPage() {
                 <Button
                   variant="contained"
                   startIcon={<PlayArrowIcon />}
-                  disabled={!config?.target?.venueId || busy === 'start' || loading || isLive}
-                  onClick={onStartLive}
+                  disabled={!venueId.trim() || busy === 'start' || loading || unfinished}
+                  onClick={onStart}
                   data-testid="venue-simulator-start"
                   sx={{ bgcolor: mode.color, '&:hover': { bgcolor: mode.color } }}
                 >
-                  Start live run
+                  {busy === 'start' ? 'Starting…' : isBatch ? 'Start batch run' : 'Start live run'}
                 </Button>
                 <Button variant="outlined" startIcon={<SaveOutlinedIcon />} disabled={!config || busy !== ''} onClick={onSaveConfig} data-testid="venue-simulator-save-config">
                   {selectedSavedId ? 'Update' : 'Save'}
@@ -918,7 +1024,7 @@ export default function VenueSimulatorPage() {
                     applyPreset(presetId, defaultConfig, presets)
                     setSelectedSavedId('')
                     setConfigName('')
-                    setNote('Reset to built-in playbook')
+                    setNotice({ severity: 'success', text: 'Reset to built-in playbook' })
                   }}
                 >
                   Reset fields
@@ -978,18 +1084,16 @@ export default function VenueSimulatorPage() {
           >
             {!liveRun ? (
               <Stack spacing={1} sx={{ py: 6, alignItems: 'center', textAlign: 'center' }}>
-                <Typography variant="h6" sx={{ fontWeight: 800 }}>No live run</Typography>
+                <Typography variant="h6" sx={{ fontWeight: 800 }}>No run</Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 360 }}>
-                  Choose a venue mode and playbook, then start a live run. The director seeds the cast, then plays timed desk and machine actions you can watch on venue screens.
+                  Choose a venue type and a playbook, then start a run. A live run plays desk and machine actions you can watch on the venue’s own screens.
                 </Typography>
               </Stack>
             ) : (
               <Stack spacing={1.75}>
                 <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                   <Box>
-                    <Typography variant="overline" sx={{ color: mode.color, fontWeight: 700 }}>
-                      {liveRun.status}
-                    </Typography>
+                    <Chip size="small" label={statusWord(liveRun)} color={statusColor(liveRun)} data-testid="venue-simulator-status" />
                     <Typography variant="h5" sx={{ fontWeight: 800, fontFamily: 'monospace' }}>
                       {formatSimClock(simMs)}
                     </Typography>
@@ -1000,36 +1104,36 @@ export default function VenueSimulatorPage() {
                   <Stack direction="row" spacing={0.5}>
                     {liveRun.status === 'paused' ? (
                       <Tooltip title="Resume">
-                        <IconButton color="primary" onClick={() => onControl('resume')} disabled={busy !== ''}><PlayArrowIcon /></IconButton>
+                        <IconButton color="primary" aria-label="Resume" onClick={() => onControl('resume')} disabled={busy !== ''}><PlayArrowIcon /></IconButton>
                       </Tooltip>
                     ) : (
                       <Tooltip title="Pause">
-                        <IconButton onClick={() => onControl('pause')} disabled={!isLive || busy !== ''}><PauseIcon /></IconButton>
+                        <IconButton aria-label="Pause" onClick={() => onControl('pause')} disabled={!isLive || busy !== ''}><PauseIcon /></IconButton>
                       </Tooltip>
                     )}
                     <Tooltip title="Step next event">
-                      <IconButton onClick={() => onControl('step')} disabled={busy !== '' || ['passed', 'failed', 'stopped'].includes(liveRun.status)}>
+                      <IconButton aria-label="Step next event" onClick={() => onControl('step')} disabled={busy !== '' || !isLive}>
                         <SkipNextIcon />
                       </IconButton>
                     </Tooltip>
                     <Tooltip title="Jump to end">
-                      <IconButton onClick={() => onControl('jump', { toSec: 9999 })} disabled={busy !== '' || !isLive}>
+                      <IconButton aria-label="Jump to end" onClick={() => onControl('jump', { toSec: lastEventSec(liveRun) })} disabled={busy !== '' || !isLive}>
                         <FastForwardIcon />
                       </IconButton>
                     </Tooltip>
                     <Tooltip title="Stop">
-                      <IconButton color="warning" onClick={onStopLive} disabled={busy !== '' || ['passed', 'failed', 'stopped', 'reset'].includes(liveRun.status)}>
+                      <IconButton color="warning" aria-label="Stop" onClick={() => setRemoval({ kind: 'stop', run: liveRun })} disabled={busy !== '' || !unfinished}>
                         <StopIcon />
                       </IconButton>
                     </Tooltip>
                   </Stack>
                 </Stack>
 
-                <LinearProgress variant="determinate" value={progress} sx={{ height: 8, borderRadius: 99, bgcolor: 'rgba(255,255,255,0.06)', '& .MuiLinearProgress-bar': { bgcolor: mode.color } }} />
+                <LinearProgress aria-label="Run progress" variant="determinate" value={progress} sx={{ height: 8, borderRadius: 99, bgcolor: 'rgba(255,255,255,0.06)', '& .MuiLinearProgress-bar': { bgcolor: mode.color } }} />
 
-                <Stack direction="row" spacing={1} alignItems="center">
+                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap sx={{ display: isLive ? 'flex' : 'none' }}>
                   <Typography variant="caption" color="text.secondary">Speed</Typography>
-                  {[1, 5, 10, 30, 60].map((value) => (
+                  {speeds.map((value) => (
                     <Chip
                       key={value}
                       size="small"
@@ -1042,12 +1146,15 @@ export default function VenueSimulatorPage() {
                   ))}
                 </Stack>
 
+                <StepList run={liveRun} />
+                <MachineList run={liveRun} />
+
                 <Divider />
                 <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>Timeline</Typography>
                 <Timeline script={liveRun.script} simElapsedMs={simMs} accent={mode.color} />
 
                 <Divider />
-                <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>Inject</Typography>
+                <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>Add an event now</Typography>
                 <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                   {injectActions.map((item) => (
                     <Button
@@ -1064,9 +1171,8 @@ export default function VenueSimulatorPage() {
 
                 {liveRun.clock?.skippedMs > 0 ? (
                   <Alert severity="info" variant="outlined" data-testid="venue-simulator-held">
-                    The run held for {Math.round(liveRun.clock.skippedMs / 1000)}s of real time
-                    while this page was closed or in the background, so no simulated time was
-                    banked. Timed steps still fire in order.
+                    The run stood still for {Math.round(liveRun.clock.skippedMs / 1000)} seconds. That
+                    time is not counted, and the steps still run in order.
                   </Alert>
                 ) : null}
 
@@ -1079,7 +1185,7 @@ export default function VenueSimulatorPage() {
                     <Stack spacing={0.5} sx={{ maxHeight: 160, overflow: 'auto' }}>
                       {[...(liveRun.log || [])].slice(-12).reverse().map((row, index) => (
                         <Typography key={`${row.at}-${index}`} variant="caption" sx={{ fontFamily: 'monospace' }}>
-                          {formatSimClock(row.simElapsedMs)} · {row.ok ? 'OK' : 'FAIL'}
+                          {formatSimClock(row.simElapsedMs)} · {{ done: 'OK', skipped: 'SKIPPED', refused: 'REFUSED' }[row.state] || (row.ok ? 'OK' : 'FAIL')}
                           {row.stepId ? ` · ${row.stepId}` : ''}
                           {row.requirementId ? ` ${row.requirementId}` : ''}
                           {' · '}{row.label || row.action} — {row.detail}
@@ -1095,7 +1201,7 @@ export default function VenueSimulatorPage() {
           <Box sx={{ p: 2, borderRadius: 2, border: '1px solid', borderColor: 'divider', bgcolor: 'rgba(255,255,255,0.02)' }}>
             <Typography variant="subtitle2" sx={{ fontWeight: 800, mb: 1 }}>Recent runs</Typography>
             <Stack spacing={1} data-testid="venue-simulator-runs">
-              {runs.slice(0, 8).map((run) => (
+              {runs.slice(0, 8).map((row) => (row.runId === liveRun?.runId ? liveRun : row)).map((run) => (
                 <Stack
                   key={run.runId}
                   direction="row"
@@ -1113,11 +1219,11 @@ export default function VenueSimulatorPage() {
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Typography variant="body2" sx={{ fontFamily: 'monospace', fontSize: 12 }}>{run.runId}</Typography>
                     <Typography variant="caption" color="text.secondary">
-                      {run.presetId || run.scenarioId} · {run.venueId} · {run.executionMode || 'batch'}
+                      {presets.find((p) => p.presetId === run.presetId)?.label || run.presetId || run.scenarioId} · {run.venueId} · {run.executionMode === 'live' ? 'Live' : 'Batch'}
                     </Typography>
                   </Box>
-                  <Chip size="small" label={run.outcome || run.status} color={run.outcome === 'pass' || run.status === 'passed' || run.status === 'live' ? 'success' : 'default'} />
-                  <Button size="small" disabled={busy.startsWith('reset') || run.status === 'reset'} onClick={(e) => { e.stopPropagation(); onReset(run.runId) }}>
+                  <Chip size="small" label={statusWord(run)} color={statusColor(run)} />
+                  <Button size="small" disabled={busy.startsWith('reset') || run.status === 'reset'} aria-label={`Remove ${run.runId}`} onClick={(e) => { e.stopPropagation(); setRemoval({ kind: 'remove', run }) }}>
                     Remove
                   </Button>
                 </Stack>

@@ -37,8 +37,8 @@ test('publicRating hides stars until the minimum verified count', () => {
   assert.equal(publicRating({ ratingCount: 2, averageRating: 5 }).showStars, false)
   assert.equal(publicRating({ averageRating: 4.8, ratingCount: 312 }).showStars, true)
   assert.equal(publicRating({ averageRating: 4.8, ratingCount: 312 }).average, 4.8)
-  assert.equal(publicRating({ mediaId: 'media-demo-001' }).showStars, true)
-  assert.equal(publicRating({ mediaId: 'media-demo-001' }).average, 4.8)
+  assert.equal(publicRating({ mediaId: 'media-demo-001' }).showStars, false)
+  assert.equal(publicRating({ mediaId: 'media-demo-001' }).count, 0)
 })
 
 test('priceLabel includes the unit', () => {

@@ -84,7 +84,8 @@ test('FUTURE_MENU_LEAVES and implemented flags match catalog', () => {
   assert.equal(isMenuItemImplemented('notifications'), false)
   assert.ok(FUTURE_MENU_LEAVES[MENU_GROUP.VENUE].some((l) => l.id === 'notifications'))
   assert.ok(!FUTURE_MENU_LEAVES[MENU_GROUP.VENUE]?.some((l) => l.id === 'sessions'))
-  assert.ok(FUTURE_MENU_LEAVES[MENU_GROUP.ORGANIZATION].some((l) => l.id === 'audit'))
+  assert.equal(isMenuItemImplemented('audit'), true)
+  assert.ok(FUTURE_MENU_LEAVES[MENU_GROUP.ORGANIZATION].some((l) => l.id === 'roles'))
   assert.equal(
     MENU_LEAF_CATALOG.filter((l) => !l.implemented).length,
     Object.values(FUTURE_MENU_LEAVES).flat().length,

@@ -7,11 +7,11 @@ import { expandAllMenuGroups } from '../helpers/menuNav';
 // FR-SW-UI-021: an automated WCAG 2.2 A and AA check on the console. A violation fails the build.
 // Menus follow the role (FR-SW-AUTH-010), so each implemented page is reached by a role that owns it.
 const PAGE_SETS: Array<{ role: E2eAdminRole; cloudConsole: boolean; pages: string[] }> = [
-  { role: 'venueAdmin', cloudConsole: true, pages: ['venue', 'venue-machines', 'reservations', 'venue-hours', 'users'] },
+  { role: 'venueAdmin', cloudConsole: true, pages: ['venue', 'venue-machines', 'reservations', 'venue-configuration', 'users'] },
   {
     role: 'cloudAdmin',
     cloudConsole: true,
-    pages: ['accounts', 'reservations', 'venue-hours', 'users', 'staff', 'sessions', 'incidents', 'media', 'billing', 'usage', 'service-logs'],
+    pages: ['accounts', 'reservations', 'venue-configuration', 'users', 'staff', 'sessions', 'incidents', 'media', 'billing', 'usage', 'service-logs'],
   },
   { role: 'fleetAdmin', cloudConsole: true, pages: ['fleet'] },
   { role: 'technician', cloudConsole: true, pages: ['support'] },
@@ -47,6 +47,12 @@ for (const { role, cloudConsole, pages } of PAGE_SETS) {
       await expect(page.getByRole('heading', { level: 1 }), id).toBeAttached();
       await page.waitForTimeout(500);
       expect(await violations(page), id).toEqual([]);
+      if (id !== 'venue-configuration') continue;
+      for (const tab of await page.locator('[data-testid^="settings-tab-"]').all()) {
+        await tab.click();
+        await page.waitForTimeout(300);
+        expect(await violations(page), `${id} ${await tab.textContent()}`).toEqual([]);
+      }
     }
   });
 }

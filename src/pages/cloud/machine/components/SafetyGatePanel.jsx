@@ -31,8 +31,8 @@ export default function SafetyGatePanel({
         bgcolor: 'rgba(255,183,77,0.08)',
       }}
     >
-      <Typography sx={{ color: '#ffb74d', fontWeight: 700, fontSize: 12, letterSpacing: 0.6 }}>
-        SAFE-014
+      <Typography sx={{ color: '#ffb74d', fontWeight: 700, fontSize: 14 }}>
+        Safety gate
       </Typography>
       <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
         {rows.map((row) => (
@@ -55,7 +55,7 @@ export default function SafetyGatePanel({
             disabled={busy || !canReassign}
             onClick={onReassign}
             data-testid="machine-reassign-bay"
-            sx={{ minHeight: 32, color: '#fff', borderColor: 'rgba(255,255,255,0.4)' }}
+            sx={{ minHeight: 44, color: '#fff', borderColor: 'rgba(255,255,255,0.4)' }}
           >
             Move Rider
           </Button>
@@ -66,7 +66,7 @@ export default function SafetyGatePanel({
             disabled={busy}
             onClick={onDrop}
             data-testid="machine-drop-member"
-            sx={{ minHeight: 32 }}
+            sx={{ minHeight: 44 }}
           >
             Drop Member
           </Button>
@@ -93,20 +93,17 @@ export function IdleGateChecklist({ rows = [] }) {
         bgcolor: '#181c20',
       }}
     >
-      <Typography sx={{ color: '#8b949e', fontWeight: 700, letterSpacing: 1, fontSize: 12 }}>
-        SAFE-014
-      </Typography>
       <Typography sx={{ color: '#fff', fontWeight: 700, fontSize: 16, mb: 0.5 }}>
-        Hardware safety gate
+        Safety gate
       </Typography>
       <Stack spacing={1}>
         {rows.map((row) => (
           <Stack key={row.id} direction="row" spacing={1} alignItems="center" data-testid={`machine-idle-gate-${row.id}`}>
             <Chip
               size="small"
-              color={row.ok ? 'success' : 'warning'}
-              label={row.ok ? 'Pass' : 'Check'}
-              sx={{ height: 22, minWidth: 64, fontWeight: 700 }}
+              color={row.ok == null ? 'default' : (row.ok ? 'success' : 'warning')}
+              label={row.ok == null ? 'No data' : (row.ok ? 'Pass' : 'Check')}
+              sx={{ height: 22, minWidth: 72, fontWeight: 700 }}
             />
             <Box sx={{ minWidth: 0 }}>
               <Typography sx={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>{row.label}</Typography>

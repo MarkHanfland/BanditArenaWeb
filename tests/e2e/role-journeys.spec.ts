@@ -70,12 +70,12 @@ test.describe('customer billing roles land on their own invoices', () => {
 // FR-SW-UI-018 role journeys: given this role, when it signs in, it lands on this page, sees these
 // controls, and does not see those.
 const JOURNEYS = [
-  { role: 'frontDesk', lands: 'menu-venue', heading: 'Venue Dashboard', sees: ['menu-venue', 'menu-reservations', 'menu-users', 'menu-incidents'], hidden: ['menu-venue-hours', 'menu-staff', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
-  { role: 'accountOwner', lands: 'menu-onboarding', heading: 'Onboarding', sees: ['menu-onboarding', 'menu-reservations', 'menu-venue-hours', 'menu-staff', 'menu-billing'], hidden: ['menu-fleet', 'menu-dashboard', 'menu-treadmill'] },
+  { role: 'frontDesk', lands: 'menu-venue', heading: 'Venue Dashboard', sees: ['menu-venue', 'menu-reservations', 'menu-users', 'menu-incidents'], hidden: ['menu-venue-configuration', 'menu-staff', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
+  { role: 'accountOwner', lands: 'menu-onboarding', heading: 'Onboarding', sees: ['menu-onboarding', 'menu-reservations', 'menu-venue-configuration', 'menu-staff', 'menu-billing'], hidden: ['menu-fleet', 'menu-dashboard', 'menu-treadmill'] },
   { role: 'billingAdmin', lands: 'menu-billing', heading: 'Payments & Billing', sees: ['menu-billing'], hidden: ['menu-reservations', 'menu-fleet', 'menu-dashboard', 'menu-staff'] },
-  { role: 'fleetAdmin', lands: 'menu-fleet', heading: 'Fleet', sees: ['menu-fleet'], hidden: ['menu-reservations', 'menu-staff', 'menu-dashboard', 'menu-venue-hours'] },
+  { role: 'fleetAdmin', lands: 'menu-fleet', heading: 'Fleet', sees: ['menu-fleet'], hidden: ['menu-reservations', 'menu-staff', 'menu-dashboard', 'menu-venue-configuration'] },
   { role: 'cloudAdmin', lands: 'menu-venue', heading: 'Venue Dashboard', sees: ['menu-accounts', 'menu-venue', 'menu-billing'], hidden: ['menu-fleet', 'menu-dashboard'] },
-  { role: 'venueAdmin', lands: 'menu-venue', heading: 'Venue Dashboard', sees: ['menu-venue', 'menu-reservations', 'menu-venue-hours'], hidden: ['menu-billing', 'menu-fleet', 'menu-dashboard'] },
+  { role: 'venueAdmin', lands: 'menu-venue', heading: 'Venue Dashboard', sees: ['menu-venue', 'menu-reservations', 'menu-venue-configuration'], hidden: ['menu-billing', 'menu-fleet', 'menu-dashboard'] },
   { role: 'operator', lands: 'menu-venue', heading: 'Venue Dashboard', sees: ['menu-venue'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
   { role: 'technician', lands: 'menu-support', heading: 'Support', sees: ['menu-support'], hidden: ['menu-reservations', 'menu-billing', 'menu-fleet', 'menu-dashboard'] },
 ] as const;

@@ -9,6 +9,7 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
+  DialogContentText,
   DialogTitle,
   FormControl,
   InputLabel,
@@ -20,10 +21,8 @@ import {
   TableCell,
   TableHead,
   TableRow,
-  TextField,
   Typography,
 } from '@mui/material'
-import AddIcon from '@mui/icons-material/Add'
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline'
 import GroupsIcon from '@mui/icons-material/Groups'
 import HowToRegIcon from '@mui/icons-material/HowToReg'
@@ -34,20 +33,23 @@ import SafetyStopConfirmDialog from '../../components/shared/SafetyStopConfirmDi
 import { useAuth } from '../../auth/useAuth'
 import { cloudCapabilities, extractGroupsFromUser } from '../../auth/rolePermissions'
 import {
+  checkInCohortSeat,
   checkInReservation,
-  createCohort,
-  createSession,
   getTrainingBoard,
-  sendMachineCommand,
 } from '../../api/cloud'
+import { MachineNotes, useMachineCommands } from '../../session/useMachineCommands'
+import { useMachineLive } from '../../session/useMachineLive'
 import { useVenue } from '../../session/VenueContext'
+import CohortManager from './CohortManager'
+import MachineViewFrame from './machine/MachineViewFrame'
 import {
   cohortOptions,
   eligibilityChip,
   filterTrainees,
   machineLabel,
+  mediaLabel,
   mediaOptions,
-  rosterStats,
+  statsOf,
   sessionStatusChip,
   traineeAction,
   traineeSubtitle,
@@ -98,18 +100,23 @@ export default function CohortRosterPage() {
   const venue = venueCtx?.venue
   const { user } = useAuth()
   const caps = cloudCapabilities(user)
-  const canOperate = caps.frontDesk || caps.venueAdmin || extractGroupsFromUser(user).includes('bandit-instructor')
+  // The Front Desk checks trainees in and runs the machines. The roster belongs to its managers.
+  const canManage = caps.venueAdmin || extractGroupsFromUser(user).includes('bandit-instructor')
+  const canOperate = caps.frontDesk || canManage
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [note, setNote] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [note, setNote] = useState(null)
   const [board, setBoard] = useState(null)
   const [busy, setBusy] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
   const [selectedCohort, setSelectedCohort] = useState('')
   const [selectedMedia, setSelectedMedia] = useState('')
-  const [newCohortOpen, setNewCohortOpen] = useState(false)
-  const [newCohortName, setNewCohortName] = useState('')
+  const [managing, setManaging] = useState(false)
   const [stopConfirm, setStopConfirm] = useState(null)
+  const [releaseConfirm, setReleaseConfirm] = useState(null)
+  const [viewing, setViewing] = useState(null)
+  const live = useMachineLive(venueId, viewing?.resourceId)
+  const commands = useMachineCommands(venueId, () => setReloadKey((k) => k + 1))
 
   const load = useCallback(async () => {
     if (!venueId) {
@@ -118,20 +125,26 @@ export default function CohortRosterPage() {
       return
     }
     setLoading(true)
-    setError('')
     const res = await getTrainingBoard(venueId)
     setLoading(false)
     if (res.error) {
-      setError(res.error?.message || res.error?.error || 'Could not load the Training Dashboard')
-      setBoard(null)
+      // The last roster stays on screen, so a stop is still one tap away.
+      setLoadError(`The Training Dashboard could not be refreshed. ${res.error}`)
       return
     }
+    setLoadError('')
     setBoard(res.data?.board || null)
   }, [venueId])
 
   useEffect(() => {
     load()
   }, [load, reloadKey])
+
+  // Runs start and end on the machines while the Instructor watches.
+  useEffect(() => {
+    const timer = setInterval(load, 10_000)
+    return () => clearInterval(timer)
+  }, [load])
 
   const cohorts = useMemo(() => cohortOptions(board), [board])
   const media = useMemo(() => mediaOptions(board), [board])
@@ -140,10 +153,6 @@ export default function CohortRosterPage() {
     if (!selectedCohort && cohorts[0]?.id) setSelectedCohort(cohorts[0].id)
   }, [cohorts, selectedCohort])
 
-  useEffect(() => {
-    if (!selectedMedia && media[0]?.mediaId) setSelectedMedia(media[0].mediaId)
-  }, [media, selectedMedia])
-
   const trainees = useMemo(
     () => filterTrainees(board?.trainees || [], {
       cohortOptionId: selectedCohort || undefined,
@@ -151,103 +160,71 @@ export default function CohortRosterPage() {
     }),
     [board, selectedCohort, selectedMedia],
   )
-  const stats = rosterStats({
-    ...board,
-    stats: {
-      ...(board?.stats || {}),
-      totalTrainees: trainees.length || board?.stats?.totalTrainees || 0,
-      checkedIn: trainees.filter((t) => t.checkedIn || t.runActive || t.paused).length,
-      readyToStart: trainees.filter((t) => (t.sessionStatus || sessionStatusChip(t).status) === 'ready').length,
-      actionNeeded: trainees.filter((t) => t.eligibility === 'action_needed' || t.eligibility === 'missing').length,
-    },
+  const stats = statsOf(trainees)
+
+  const send = (trainee, payload, names = {}) => commands.ask(trainee.resourceId, payload, {
+    machineName: machineLabel(trainee), playerName: trainee.displayName, ...names,
   })
 
-  async function onPrimaryAction(trainee) {
-    const action = traineeAction(trainee)
-    setBusy(`${action.kind}-${trainee.userId}`)
-    setNote('')
-    setError('')
-
-    if (action.kind === 'safety_stop') {
-      setBusy('')
-      setStopConfirm({
-        scope: 'machine',
-        targetLabel: machineLabel(trainee),
-        resourceId: trainee.resourceId,
-        userId: trainee.userId,
-        displayName: trainee.displayName,
-      })
+  async function checkIn(trainee) {
+    if (!trainee.reservationId) {
+      setNote({ severity: 'error', text: 'No reservation to check in for this trainee' })
       return
     }
-
-    if (action.kind === 'check_in') {
-      if (!trainee.reservationId) {
-        setBusy('')
-        setError('No reservation to check in for this trainee')
-        return
-      }
-      const res = await checkInReservation(trainee.reservationId, {})
-      setBusy('')
-      if (res.error) {
-        setError(res.error?.message || res.error?.error || 'Check-in failed')
-        return
-      }
-      setNote(`Checked in ${trainee.displayName}`)
-      setReloadKey((k) => k + 1)
-      return
-    }
-
-    if (action.kind === 'start' || action.kind === 'resume') {
-      if (!trainee.mediaId && !selectedMedia) {
-        setBusy('')
-        setError('This seat has no scenario title assigned')
-        return
-      }
-      if (!trainee.resourceId) {
-        setBusy('')
-        setError('Assign a machine before starting the run')
-        return
-      }
-      const res = await createSession({
-        userId: trainee.userId,
-        instanceId: trainee.resourceId,
-        mediaId: trainee.mediaId || selectedMedia,
-        venueId,
-        reservationId: trainee.reservationId || undefined,
-      })
-      setBusy('')
-      if (res.error) {
-        setError(res.error?.message || res.error?.error || 'Could not start the run')
-        return
-      }
-      setNote(`${action.kind === 'resume' ? 'Resumed' : 'Started'} run for ${trainee.displayName}`)
-      setReloadKey((k) => k + 1)
-      return
-    }
-
+    setBusy(`check_in-${trainee.userId}`)
+    const res = canManage
+      ? await checkInCohortSeat(trainee.cohortId, trainee.reservationId)
+      : await checkInReservation(trainee.reservationId)
     setBusy('')
-    setNote(trainee.eligibilityReason || 'Resolve the trainee profile or waiver first')
-  }
-
-  function onInspect(trainee) {
-    setNote(`${trainee.displayName} · ${machineLabel(trainee)} · ${trainee.scenario || '—'}`)
-  }
-
-  async function onCreateCohort() {
-    const name = newCohortName.trim()
-    if (!name) return
-    setBusy('new-cohort')
-    setError('')
-    const res = await createCohort({ name, venueId })
-    setBusy('')
-    if (res.error) {
-      setError(res.error?.message || res.error?.error || 'Could not create cohort')
-      return
-    }
-    setNewCohortOpen(false)
-    setNewCohortName('')
-    setNote(`Created cohort ${name}`)
+    setNote(res.error
+      ? { severity: 'error', text: res.error }
+      : { severity: 'success', text: `Checked in ${trainee.displayName}` })
     setReloadKey((k) => k + 1)
+  }
+
+  function resolve(trainee) {
+    if (caps.frontDesk) {
+      window.dispatchEvent(new CustomEvent('bandit:open-menu', { detail: 'users' }))
+      return
+    }
+    setNote({
+      severity: 'warning',
+      text: `${trainee.displayName}: ${trainee.eligibilityReason || 'Action needed'}. Ask the Front Desk to fix this in Enrollment / Check-In.`,
+    })
+  }
+
+  function onPrimaryAction(trainee, action) {
+    setNote(null)
+    switch (action.kind) {
+      case 'safety_stop': return setStopConfirm({ scope: 'machine', targetLabel: machineLabel(trainee), trainee })
+      case 'safety_start': return setReleaseConfirm(trainee)
+      case 'resume': return send(trainee, { type: 'session-resume' })
+      case 'check_in': return checkIn(trainee)
+      case 'start': return send(trainee, {
+        type: 'session-start', reservationId: trainee.reservationId, ...(trainee.mediaId ? { mediaId: trainee.mediaId } : {}),
+      })
+      default: return resolve(trainee)
+    }
+  }
+
+  async function stopAll() {
+    setBusy('stop-all')
+    await commands.stopAll()
+    setBusy('')
+  }
+
+  if (viewing) {
+    return (
+      <MachineViewFrame
+        title={machineLabel(viewing)}
+        backLabel="Training Dashboard"
+        onBack={() => setViewing(null)}
+        venueId={venueId}
+        instanceId={viewing.resourceId}
+        live={live}
+        commands={commands}
+      />
+    )
   }
 
   const orgLine = venue
@@ -256,8 +233,11 @@ export default function CohortRosterPage() {
 
   return (
     <PageScaffold title="Training Dashboard" description={orgLine}>
-      {error ? <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert> : null}
-      {note ? <Alert severity="info" sx={{ mb: 2 }} onClose={() => setNote('')}>{note}</Alert> : null}
+      <Stack spacing={1} sx={{ mb: loadError || note || commands.notes.length ? 2 : 0 }}>
+        {loadError ? <Alert severity="error" data-testid="training-load-error">{loadError}</Alert> : null}
+        {note ? <Alert severity={note.severity} data-testid="training-note" onClose={() => setNote(null)}>{note.text}</Alert> : null}
+        <MachineNotes notes={commands.notes} onClose={commands.clear} testId="training-command-note" />
+      </Stack>
 
       <Stack
         direction={{ xs: 'column', md: 'row' }}
@@ -277,20 +257,22 @@ export default function CohortRosterPage() {
               startIcon={<StopIcon />}
               disabled={!venueId || busy === 'stop-all'}
               onClick={() => setStopConfirm({ scope: 'all' })}
+              sx={{ minHeight: 44 }}
               data-testid="training-stop-all"
             >
               Stop All Machines
             </Button>
           ) : null}
-          {canOperate ? (
+          {canManage ? (
             <Button
               data-testid="training-new-cohort"
               variant="contained"
-              startIcon={<AddIcon />}
+              startIcon={<GroupsIcon />}
               disabled={!venueId}
-              onClick={() => setNewCohortOpen(true)}
+              onClick={() => setManaging(true)}
+              sx={{ minHeight: 44 }}
             >
-              New Cohort
+              Manage Cohorts
             </Button>
           ) : null}
         </Stack>
@@ -312,17 +294,19 @@ export default function CohortRosterPage() {
           </Select>
         </FormControl>
         <FormControl size="small" sx={{ minWidth: 320 }} data-testid="training-media-select">
-          <InputLabel id="training-media-label">Cohort Media</InputLabel>
+          <InputLabel id="training-media-label" shrink>Cohort Media</InputLabel>
           <Select
             labelId="training-media-label"
             label="Cohort Media"
+            notched
+            displayEmpty
             value={selectedMedia || ''}
             onChange={(e) => setSelectedMedia(e.target.value)}
           >
+            <MenuItem value="">Every title</MenuItem>
             {media.map((m) => (
-              <MenuItem key={m.mediaId} value={m.mediaId}>{m.label || m.title}</MenuItem>
+              <MenuItem key={m.mediaId} value={m.mediaId}>{mediaLabel(m)}</MenuItem>
             ))}
-            {!media.length ? <MenuItem value="" disabled>No media staged</MenuItem> : null}
           </Select>
         </FormControl>
       </Stack>
@@ -341,7 +325,7 @@ export default function CohortRosterPage() {
             <StatCard
               testId="cr-stat-checked"
               label="Checked In"
-              value={stats.checkedInLabel}
+              value={stats.checkedIn}
               accent="#4caf50"
               icon={<HowToRegIcon fontSize="small" />}
             />
@@ -369,7 +353,7 @@ export default function CohortRosterPage() {
               borderRadius: 1.5,
               border: '1px solid',
               borderColor: 'divider',
-              overflow: 'hidden',
+              overflowX: 'auto',
               bgcolor: 'rgba(255,255,255,0.02)',
             }}
           >
@@ -421,23 +405,43 @@ export default function CohortRosterPage() {
                       </TableCell>
                       <TableCell align="right">
                         <Stack direction="row" spacing={1} justifyContent="flex-end" flexWrap="wrap" useFlexGap>
-                          <Button
-                            size="small"
-                            variant={action.variant}
-                            color={action.color}
-                            disabled={!canOperate || busy === `${action.kind}-${trainee.userId}`}
-                            onClick={() => onPrimaryAction(trainee)}
-                          >
-                            {action.label}
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            color="primary"
-                            onClick={() => onInspect(trainee)}
-                          >
-                            Inspect
-                          </Button>
+                          {action ? (
+                            <Button
+                              size="small"
+                              variant={action.variant}
+                              color={action.color}
+                              sx={{ minHeight: 44 }}
+                              disabled={!canOperate || busy === `${action.kind}-${trainee.userId}`
+                                || (action.kind !== 'safety_stop' && commands.pending.includes(trainee.resourceId))}
+                              onClick={() => onPrimaryAction(trainee, action)}
+                              data-testid={`cr-action-${trainee.userId}`}
+                            >
+                              {action.label}
+                            </Button>
+                          ) : null}
+                          {trainee.sessionStatus === 'in_run' ? (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              sx={{ minHeight: 44 }}
+                              disabled={!canOperate || commands.pending.includes(trainee.resourceId)}
+                              onClick={() => send(trainee, { type: 'session-pause' })}
+                              data-testid={`cr-pause-${trainee.userId}`}
+                            >
+                              Pause
+                            </Button>
+                          ) : null}
+                          {caps.venueAdmin && trainee.resourceId ? (
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              sx={{ minHeight: 44 }}
+                              onClick={() => setViewing(trainee)}
+                              data-testid={`cr-inspect-${trainee.userId}`}
+                            >
+                              Inspect
+                            </Button>
+                          ) : null}
                         </Stack>
                       </TableCell>
                     </TableRow>
@@ -447,7 +451,7 @@ export default function CohortRosterPage() {
                   <TableRow>
                     <TableCell colSpan={5}>
                       <Typography color="text.secondary" sx={{ py: 1.5 }}>
-                        No trainees on today&apos;s cohort blocks.
+                        {board?.trainees?.length ? 'No trainee in this class uses that title.' : 'No trainees on today\'s cohort blocks.'}
                       </Typography>
                     </TableCell>
                   </TableRow>
@@ -458,62 +462,56 @@ export default function CohortRosterPage() {
         </>
       )}
 
-      <Dialog open={newCohortOpen} onClose={() => setNewCohortOpen(false)} fullWidth maxWidth="xs">
-        <DialogTitle>New Cohort</DialogTitle>
-        <DialogContent>
-          <TextField
-            autoFocus
-            fullWidth
-            margin="dense"
-            label="Cohort name"
-            value={newCohortName}
-            onChange={(e) => setNewCohortName(e.target.value)}
-            data-testid="training-new-cohort-name"
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setNewCohortOpen(false)}>Cancel</Button>
-          <Button
-            variant="contained"
-            disabled={!newCohortName.trim() || busy === 'new-cohort'}
-            onClick={onCreateCohort}
-          >
-            Create
-          </Button>
-        </DialogActions>
-      </Dialog>
+      {managing ? (
+        <CohortManager
+          venueId={venueId}
+          initialId={selectedCohort.split(':')[0]}
+          onClose={() => setManaging(false)}
+          onChanged={() => setReloadKey((k) => k + 1)}
+        />
+      ) : null}
 
       <SafetyStopConfirmDialog
         open={Boolean(stopConfirm)}
         scope={stopConfirm?.scope || 'machine'}
         targetLabel={stopConfirm?.targetLabel || ''}
-        confirming={busy === 'stop-all' || busy === `safety_stop-${stopConfirm?.userId || ''}`}
+        confirming={busy === 'stop-all'}
         onCancel={() => setStopConfirm(null)}
         onConfirm={async () => {
           const pending = stopConfirm
           setStopConfirm(null)
           if (!pending) return
           if (pending.scope === 'all') {
-            setBusy('stop-all')
-            for (const t of trainees) {
-              if (t.resourceId) await sendMachineCommand(venueId, t.resourceId, { type: 'safety-stop' })
-            }
-            setBusy('')
-            setNote('Stop sent to assigned machines')
-            setReloadKey((k) => k + 1)
+            await stopAll()
             return
           }
-          setBusy(`safety_stop-${pending.userId}`)
-          const res = await sendMachineCommand(venueId, pending.resourceId, { type: 'safety-stop' })
-          setBusy('')
-          if (res.error) {
-            setError(res.error?.message || res.error?.error || 'Stop failed')
-            return
-          }
-          setNote(`Safety Stop sent to ${pending.targetLabel || pending.displayName}`)
-          setReloadKey((k) => k + 1)
+          await send(pending.trainee, { type: 'safety-stop' })
         }}
       />
+      <Dialog open={Boolean(releaseConfirm)} onClose={() => setReleaseConfirm(null)} aria-labelledby="training-release-title">
+        <DialogTitle id="training-release-title">Release the safety stop?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            The machine can move again once the stop is released. Check in person that the trainee is safe and the deck is clear first.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setReleaseConfirm(null)} sx={{ minHeight: 44 }}>Cancel</Button>
+          <Button
+            color="success"
+            variant="contained"
+            sx={{ minHeight: 44 }}
+            data-testid="training-release-confirm"
+            onClick={() => {
+              const trainee = releaseConfirm
+              setReleaseConfirm(null)
+              send(trainee, { type: 'safety-start' })
+            }}
+          >
+            Release stop
+          </Button>
+        </DialogActions>
+      </Dialog>
     </PageScaffold>
   )
 }

@@ -5,7 +5,7 @@ export const FLEET_TILE = {
     label: 'Ready',
     border: '#263042',
     bg: '#161B22',
-    detail: 'Gate OK',
+    detail: 'Ready',
     pillBg: 'rgba(16, 185, 129, 0.14)',
     pillColor: '#6ee7b7',
   },
@@ -39,16 +39,47 @@ export function fleetTileStyle(state) {
   return FLEET_TILE[state] || FLEET_TILE.closed
 }
 
+const STOPPED_TILE = { label: 'Safety Stop', border: '#c62828', bg: 'rgba(198, 40, 40, 0.22)', detail: 'Safety Stop' }
+const OFFLINE_TILE = { label: 'Not Connected', border: '#f9a825', bg: 'rgba(249, 168, 37, 0.12)', detail: 'Not Connected' }
+
+/** What is known about a machine before a ride: stopped, offline, failed, ok, or unknown (FR-SW-SAFE-014). */
+export function gateStatusOf(machine = {}) {
+  if (machine?.safetyLatched === true) return 'stopped'
+  if (machine?.linkUp === false) return 'offline'
+  return machine?.gate?.status || (machine?.gate?.sensedOk === false ? 'failed' : 'unknown')
+}
+
+/** A stopped or disconnected machine never reads Ready, whatever its place in the ride order. */
+export function machineTileStyle(machine) {
+  const gate = gateStatusOf(machine)
+  if (gate === 'stopped') return STOPPED_TILE
+  if (gate === 'offline') return OFFLINE_TILE
+  return fleetTileStyle(machine?.dispatchState || 'ready')
+}
+
+const GATE_WORDS = {
+  stopped: 'Safety stop',
+  offline: 'Not connected',
+  failed: 'Gate check failed',
+  ok: 'Gate OK',
+  unknown: 'Gate checked at start',
+}
+export const gateWords = (machine) => GATE_WORDS[gateStatusOf(machine)]
+
+/** A machine that can take a party now. */
+export function canTakeParty(machine) {
+  if (machine?.available != null) return machine.available === true
+  return (machine?.dispatchState || 'ready') === 'ready' && !['stopped', 'offline'].includes(gateStatusOf(machine))
+}
+
 export function formatWait(minutes) {
   if (minutes == null || !Number.isFinite(Number(minutes))) return '—'
   const m = Math.max(0, Math.round(Number(minutes)))
   return `${m} min`
 }
 
-export function formatCycleClock(secondsLeft, cycleLengthMinutes) {
-  const total = Number.isFinite(Number(cycleLengthMinutes))
-    ? Math.round(Number(cycleLengthMinutes) * 60)
-    : 0
+export function formatCycleClock(secondsLeft, cycleSeconds) {
+  const total = Math.round(Number(cycleSeconds) || 0)
   if (secondsLeft == null || !Number.isFinite(Number(secondsLeft))) {
     return total ? `— / ${formatMmSs(total)}` : null
   }
@@ -79,22 +110,19 @@ export function formatUpdatedAgo(updatedAtMs, nowMs = Date.now()) {
 }
 
 export function machineCounts(machines = []) {
-  const counts = { ready: 0, in_cycle: 0, unloading: 0, closed: 0, loading: 0 }
+  const counts = { ready: 0, in_cycle: 0, unloading: 0, closed: 0, loading: 0, unavailable: 0 }
   for (const m of machines) {
     const state = m.dispatchState || 'ready'
-    if (counts[state] != null) counts[state] += 1
+    if (state === 'ready' && !canTakeParty(m)) counts.unavailable += 1
+    else if (counts[state] != null) counts[state] += 1
     else counts.closed += 1
   }
   return counts
 }
 
 export function readySubtitle(counts) {
-  return `${counts.in_cycle} In Cycle · ${counts.unloading} Unloading · ${counts.closed} Closed`
-}
-
-export function waitSubtitle(cycleLengthMinutes, machineCount) {
-  const cycle = Number.isFinite(Number(cycleLengthMinutes)) ? `${Math.round(cycleLengthMinutes)}m cycle` : 'cycle'
-  return `${cycle} · ${machineCount} machines`
+  const missing = counts.unavailable ? ` · ${counts.unavailable} stopped or not connected` : ''
+  return `${counts.in_cycle} In Cycle · ${counts.unloading} Unloading · ${counts.closed} Closed${missing}`
 }
 
 export function compareMachines(a, b) {
@@ -155,12 +183,12 @@ export function boardingClockLabel(entry) {
   const left = Number(entry?.boardingSecondsLeft)
   const size = entry?.partySize || 1
   const gate = Number(entry?.gateOkCount)
-  const gates = Number.isFinite(gate) ? `${gate}/${size} Gate OK` : 'Gate —'
+  const gates = Number.isFinite(gate) ? `${gate} of ${size} ready to dispatch` : ''
   if (!Number.isFinite(left)) return { clock: 'Boarding', gates, overdue: false }
   if (left < 0) {
-    return { clock: `Boarding overdue · +${formatMmSs(Math.abs(left))}s`, gates, overdue: true }
+    return { clock: `Boarding overdue · +${formatMmSs(Math.abs(left))}`, gates, overdue: true }
   }
-  return { clock: `${formatMmSs(left)}s left`, gates, overdue: false }
+  return { clock: `${formatMmSs(left)} left`, gates, overdue: false }
 }
 
 export function assignedBayList(entry, machines = []) {
@@ -174,19 +202,28 @@ export function assignedBayList(entry, machines = []) {
   return nums.length ? `Machines ${nums.join(', ')}` : 'Machines —'
 }
 
-export function fleetHero(machine, cycleLengthMinutes) {
+export function fleetHero(machine, cycleSeconds) {
   const state = machine?.dispatchState || 'ready'
-  const total = Number.isFinite(Number(cycleLengthMinutes))
-    ? Math.round(Number(cycleLengthMinutes) * 60)
-    : 0
+  const total = Math.round(Number(cycleSeconds) || 0)
+  const gate = gateStatusOf(machine)
+  if (gate === 'stopped') return { primary: 'Stopped for safety', caption: '', progress: null }
+  if (gate === 'offline') {
+    return { primary: state === 'in_cycle' ? 'A ride was running. Go to the machine' : 'Check the machine', caption: '', progress: null }
+  }
+  if (state === 'in_cycle' && machine?.startStatus === 'no_answer') {
+    return { primary: 'The machine has not answered. Check it', caption: '', progress: null }
+  }
   if (state === 'in_cycle') {
     const left = Math.max(0, Math.round(Number(machine?.cycleSecondsLeft) || 0))
     const elapsed = total ? Math.max(0, Math.min(total, total - left)) : 0
     return {
       primary: formatMmSs(left),
-      caption: 'remaining',
+      caption: machine?.startStatus === 'waiting' ? 'remaining · waiting for the machine to start' : 'remaining',
       progress: total ? Math.round((elapsed / total) * 100) : null,
     }
+  }
+  if (state === 'loading' && machine?.startError) {
+    return { primary: `Did not start: ${machine.startError}`, caption: '', progress: null }
   }
   if (state === 'loading') {
     const left = machine?.boardingSecondsLeft
@@ -204,14 +241,14 @@ export function fleetHero(machine, cycleLengthMinutes) {
       progress: null,
     }
   }
-  if (state === 'ready') return { primary: 'Gate OK', caption: '', progress: null }
+  if (state === 'ready') return { primary: gateWords(machine), caption: '', progress: null }
   return { primary: 'Closed', caption: machine?.closedReason || '', progress: null }
 }
 
-export function fleetTileDetail(machine, cycleLengthMinutes) {
+export function fleetTileDetail(machine, cycleSeconds) {
   const style = fleetTileStyle(machine?.dispatchState)
   if (machine?.dispatchState === 'in_cycle') {
-    return formatCycleClock(machine.cycleSecondsLeft, cycleLengthMinutes || machine.cycleLengthMinutes)
+    return formatCycleClock(machine.cycleSecondsLeft, cycleSeconds || machine.targetCycleSeconds)
   }
   if (machine?.dispatchState === 'loading') {
     const left = machine.boardingSecondsLeft
@@ -221,9 +258,7 @@ export function fleetTileDetail(machine, cycleLengthMinutes) {
     const sec = machine.unloadSeconds ?? machine.lastTurnoverSeconds
     return Number.isFinite(Number(sec)) ? formatMmSs(sec) : 'Unloading'
   }
-  if (machine?.dispatchState === 'ready' && machine?.gate?.sensedOk === false) {
-    return 'Gate check'
-  }
+  if (machine?.dispatchState === 'ready') return gateWords(machine)
   return style.detail
 }
 
@@ -276,7 +311,7 @@ export function waitCallLabel(entry) {
     const gate = Number(entry?.gateOkCount)
     const size = entry?.partySize || 1
     const clock = Number.isFinite(Number(left)) ? `${formatMmSs(left)} left` : 'boarding'
-    const gates = Number.isFinite(gate) ? ` (${gate}/${size} Gate OK)` : ''
+    const gates = Number.isFinite(gate) ? ` (${gate} of ${size} ready to dispatch)` : ''
     return `Boarding · ${clock}${gates}`
   }
   const mins = entry?.estimatedWaitMinutes
@@ -321,7 +356,7 @@ export function queueRowActions(entry, readyCount, readyInstanceIds = null) {
       variant: 'contained',
       color: 'primary',
       disabled: !readyToGo,
-      reason: readyToGo ? '' : `Waiting for ${size} gates`,
+      reason: readyToGo ? '' : 'Every machine in the party has to be connected, released, and past its gate check',
       primary: true,
     })
     return actions
@@ -343,7 +378,7 @@ export function queueRowActions(entry, readyCount, readyInstanceIds = null) {
       reason: canCall ? '' : waitingFor,
       primary: true,
     },
-    { id: 'edit-group', label: 'Edit Group', variant: 'icon', secondary: true },
+    { id: 'edit-group', label: 'Edit Group', variant: 'outlined', color: 'inherit', secondary: true },
   ]
 }
 
@@ -425,7 +460,7 @@ export function partyContext(machine, machines = [], waitlist = []) {
     entryId: entryId || entry?.entryId || '',
     siblings: siblings.map((item) => {
       const current = item.instanceId === machine.instanceId
-      const stateLabel = fleetTileStyle(item.dispatchState).label
+      const stateLabel = machineTileStyle(item).label
       return {
         instanceId: item.instanceId,
         current,
@@ -451,32 +486,39 @@ export function showDeckAvatar({ userStatus, dispatchState } = {}) {
   return false
 }
 
+/** A machine that sends no tracking has not passed it. */
+function trackingRow(liveMachine, label) {
+  const threshold = Number(liveMachine.lowConfidenceThreshold)
+  const min = Number.isFinite(threshold) && threshold > 0 ? threshold : 0.33
+  const raw = liveMachine.trackingConfidence
+  const confidence = Number(raw)
+  const name = label || `Tracking confidence ≥ ${min}`
+  if (raw == null || !Number.isFinite(confidence)) return { id: 'tracking', label: name, detail: 'Not reported', ok: null }
+  const ok = confidence >= min && liveMachine.trackingFresh !== false
+  return { id: 'tracking', label: name, detail: ok ? confidence.toFixed(2) : `${confidence.toFixed(2)} too low`, ok }
+}
+
 /** SAFE-014 rows for an idle machine, in place of the empty VR position grid. */
 export function idleGateChecklist(machine = {}, liveMachine = {}) {
   const gate = machine.gate || {}
-  const latch = String(gate.safetyLatch || 'unknown').toLowerCase()
-  const boundary = String(gate.boundaryCheck || 'unknown').toLowerCase()
+  const latch = checkWord(gate.safetyLatch)
+  const boundary = checkWord(gate.boundaryCheck)
+  const linked = liveMachine.linkUp === true
   const latched = liveMachine.safetyLatched === true
+    || machine.safetyLatched === true
     || liveMachine.treadmillState === 'SAFETY_STOP'
     || latch === 'fail'
     || latch === 'latched'
-  const confidence = Number(liveMachine.trackingConfidence)
-  const threshold = Number(liveMachine.lowConfidenceThreshold)
-  const min = Number.isFinite(threshold) && threshold > 0 ? threshold : 0.33
-  const fresh = liveMachine.trackingFresh !== false
   const state = String(liveMachine.treadmillState || '')
-  const startup = liveMachine.linkUp !== false && state !== 'STARTUP' && state !== ''
-  let tracking = { detail: `≥ ${min}`, ok: gate.sensedOk !== false }
-  if (Number.isFinite(confidence)) {
-    const pass = confidence >= min && fresh
-    tracking = { detail: pass ? confidence.toFixed(2) : `${confidence.toFixed(2)} too low`, ok: pass }
-  }
-  const boundaryOk = boundary === 'fail' || boundary === 'outside' ? false : gate.sensedOk !== false || boundary === 'ok'
+  const startup = linked && state ? state !== 'STARTUP' : null
+  // The last link report says whether it is latched. Without a link nobody knows.
+  const latchOk = latched ? false : (linked || latch === 'ok' || latch === 'secure' ? true : null)
+  const boundaryOk = boundary === 'ok' ? true : (boundary === 'fail' || boundary === 'outside' ? false : null)
   return [
-    { id: 'startup', label: 'Startup Complete', detail: startup ? 'Complete' : 'Not complete', ok: startup },
-    { id: 'latch', label: 'Safety Latch Clear', detail: latched ? 'Latched' : 'Clear', ok: !latched },
-    { id: 'tracking', label: 'Tracking Confidence', detail: tracking.detail, ok: tracking.ok },
-    { id: 'boundary', label: 'Rider Boundary Clear', detail: boundaryOk ? 'Clear' : 'Outside boundary', ok: boundaryOk },
+    { id: 'startup', label: 'Startup Complete', detail: startup == null ? 'Not reported' : (startup ? 'Complete' : 'Not complete'), ok: startup },
+    { id: 'latch', label: 'Safety Latch Clear', detail: latchOk == null ? 'Not reported' : (latchOk ? 'Clear' : 'Latched'), ok: latchOk },
+    trackingRow(liveMachine, 'Tracking Confidence'),
+    { id: 'boundary', label: 'Rider Boundary Clear', detail: boundaryOk == null ? 'Not reported' : (boundaryOk ? 'Clear' : 'Outside boundary'), ok: boundaryOk },
   ]
 }
 
@@ -486,20 +528,6 @@ export function safetyGateRows(machine = {}, liveMachine = {}) {
   const height = checkWord(gate.heightCheck)
   const boundary = checkWord(gate.boundaryCheck)
   const latch = checkWord(gate.safetyLatch)
-  const confidence = Number(liveMachine.trackingConfidence)
-  const threshold = Number(liveMachine.lowConfidenceThreshold)
-  const min = Number.isFinite(threshold) && threshold > 0 ? threshold : 0.33
-  const fresh = liveMachine.trackingFresh !== false
-  let tracking = { id: 'tracking', label: 'Tracking confidence ≥ 0.33', detail: 'Not reported', ok: null }
-  if (Number.isFinite(confidence)) {
-    const pass = confidence >= min && fresh
-    tracking = {
-      id: 'tracking',
-      label: `Tracking confidence ≥ ${min}`,
-      detail: pass ? confidence.toFixed(2) : `${confidence.toFixed(2)} too low`,
-      ok: pass,
-    }
-  }
   const rows = [
     {
       id: 'height',
@@ -513,7 +541,7 @@ export function safetyGateRows(machine = {}, liveMachine = {}) {
       detail: boundary === 'ok' ? 'Inside boundary' : (boundary === 'fail' || boundary === 'outside' ? 'Outside boundary' : 'Not reported'),
       ok: boundary === 'unknown' ? null : boundary === 'ok',
     },
-    tracking,
+    trackingRow(liveMachine),
   ]
   if (latch && latch !== 'unknown' && latch !== 'ok' && latch !== 'secure') {
     rows.push({ id: 'latch', label: 'Safety latch', detail: 'Latched', ok: false })

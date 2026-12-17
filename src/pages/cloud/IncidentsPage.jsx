@@ -117,7 +117,7 @@ export default function IncidentsPage() {
 
   return (
     <PageScaffold
-      title={homeMode ? 'Safety Incidents' : 'Safety incidents'}
+      title="Safety Incidents"
       description="File a report linked to a session or treadmill. An injury notifies Bandit safety and places a legal hold so the evidence is not deleted."
       category="Operations"
     >

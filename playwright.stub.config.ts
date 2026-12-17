@@ -30,6 +30,8 @@ export default defineConfig({
       url: 'http://127.0.0.1:3912/__stub/health',
       reuseExistingServer: false,
       timeout: 120_000,
+      // The Venue Simulator is refused on every account that is not named here.
+      env: { BANDIT_VENUE_SIMULATOR_OPERATORS: 'operator-tenant-a' },
     },
     {
       command: 'npx vite --host 127.0.0.1 --port 4179',

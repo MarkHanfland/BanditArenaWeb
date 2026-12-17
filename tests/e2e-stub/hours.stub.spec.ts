@@ -15,8 +15,8 @@ test.beforeEach(async () => { await resetData(); });
 async function openHours(page) {
   await forwardCloud(page);
   await signInAsVenueAdmin(page);
-  await openMenuItem(page, 'venue', 'menu-venue-hours');
-  await expect(page.getByRole('heading', { name: 'Venue hours' })).toBeVisible();
+  await openMenuItem(page, 'venue', 'menu-venue-configuration');
+  await page.getByTestId('settings-tab-hours').click();
   await expect(page.getByTestId('venue-hours')).toBeVisible();
 }
 
@@ -33,6 +33,7 @@ test('the page shows the hours the cloud holds for this venue', async ({ page })
   await openHours(page);
   await expect(page.getByTestId('hours-closed-sunday')).toBeChecked();
   await expect(page.getByTestId('hours-closed-monday')).not.toBeChecked();
+  await expect(page.getByTestId('hours-open-sunday')).toHaveCount(0);
   await expect(page.getByTestId('hours-open-monday')).toHaveValue('10:00');
   await expect(page.getByTestId('hours-close-monday')).toHaveValue('20:00');
   await expect(page.getByTestId('holiday-2099-12-25')).toBeVisible();
@@ -46,16 +47,16 @@ test('saved hours, a closed day and a new holiday change what a Player is offere
   expect((await timesOn('2099-09-09')).length).toBeGreaterThan(0);
 
   await openHours(page);
-  await page.getByRole('combobox', { name: 'Opens' }).first().click(); // Monday
+  await page.getByRole('combobox', { name: 'Monday opens' }).click(); // Monday
   await page.getByRole('option', { name: '12:00 PM' }).click();
-  await page.getByRole('combobox', { name: 'Closes' }).first().click();
+  await page.getByRole('combobox', { name: 'Monday closes' }).click();
   await page.getByRole('option', { name: '6:00 PM' }).click();
   await page.getByTestId('hours-closed-saturday').check();
   await page.getByTestId('hours-holiday').fill('2099-09-09');
   await page.getByTestId('hours-add-holiday').click();
   await expect(page.getByTestId('holiday-2099-09-09')).toBeVisible();
-  await page.getByTestId('hours-save').click();
-  await expect(page.getByTestId('venue-hours-message')).toContainText(`Saved hours for ${DATA.chicago}`);
+  await page.getByTestId('venue-configuration-save').click();
+  await expect(page.getByTestId('venue-configuration-message')).toContainText('Hours saved');
 
   const monday = await timesOn('2099-09-07');
   expect(monday[0]).toBe('12:00 PM');
@@ -72,8 +73,8 @@ test('a removed holiday and a reopened day offer times again', async ({ page }) 
   await openHours(page);
   await page.getByTestId('holiday-2099-12-25').locator('..').getByRole('button', { name: 'Remove' }).click();
   await page.getByTestId('hours-closed-sunday').uncheck();
-  await page.getByTestId('hours-save').click();
-  await expect(page.getByTestId('venue-hours-message')).toContainText(`Saved hours for ${DATA.chicago}`);
+  await page.getByTestId('venue-configuration-save').click();
+  await expect(page.getByTestId('venue-configuration-message')).toContainText('Hours saved');
 
   expect((await timesOn('2099-12-25')).length).toBeGreaterThan(0);
   expect((await timesOn('2099-09-06')).length).toBeGreaterThan(0);

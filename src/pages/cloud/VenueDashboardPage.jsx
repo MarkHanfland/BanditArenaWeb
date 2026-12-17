@@ -30,7 +30,6 @@ import { useAuth } from '../../auth/useAuth'
 import { cloudCapabilities } from '../../auth/rolePermissions'
 import {
   checkInReservation,
-  createSession,
   getVenue,
   getVenueAvailability,
   listIncidents,
@@ -40,39 +39,29 @@ import {
   listSessions,
   listUsers,
   redeemSessionPass,
-  sendMachineCommand,
   getMachineLive,
 } from '../../api/cloud'
-import { getAuthInfo, getConfig, startSession } from '../../api/device'
-import { bootstrapMediaForLocalSim } from '../../session/localSimBootstrap'
+import SimulatedChip from '../../components/shared/SimulatedChip'
 import { useVenue } from '../../session/VenueContext'
+import { MachineNotes, useMachineCommands } from '../../session/useMachineCommands'
 import { treadmillStateInfo } from '../../device/treadmillState'
 import {
   buildVenueBoard,
   canStartSession,
   cardPresentation,
-  commandLabel,
   formatClock,
   formatTurnoverLabel,
   healthLabel,
   hoursLine,
   machineLiveStatus,
-  serviceActions,
-  serviceLabel,
-  stopNeedsConfirm,
   venueCalendarDate,
   venueZoneLabel,
 } from './venueDashboard'
 import PassScanDialog from './PassScanDialog'
 import LiveQueuePage from './LiveQueuePage'
 import MachineViewFrame from './machine/MachineViewFrame'
+import TitleSwitchDialog from './machine/TitleSwitchDialog'
 import { formatNotReady, isPassCode, passFailureMessage, passPayload, playReadinessText } from './frontDesk'
-
-const SERVICE_ACTION_LABEL = {
-  'service-start': 'Start',
-  'service-stop': 'Stop',
-  'service-restart': 'Restart',
-}
 
 const STATUS_PILL = {
   success: { bg: 'rgba(45, 106, 79, 0.55)', color: '#9BE7C4', border: 'rgba(45, 106, 79, 0.9)' },
@@ -83,11 +72,6 @@ const STATUS_PILL = {
 }
 
 function venueTurnoverSeconds(venue) {
-  const seconds = Number(venue?.turnoverTargetSeconds)
-  if (venue?.turnoverTargetSeconds != null && venue.turnoverTargetSeconds !== ''
-    && Number.isFinite(seconds) && seconds >= 0) {
-    return Math.round(seconds)
-  }
   const minutes = Number(venue?.turnoverMinutes)
   if (venue?.turnoverMinutes != null && venue.turnoverMinutes !== ''
     && Number.isFinite(minutes) && minutes >= 0) {
@@ -96,24 +80,33 @@ function venueTurnoverSeconds(venue) {
   return 5 * 60
 }
 
+/** The walk-in form is on Reservations, so ask for it before that page opens. */
+function openWalkIn() {
+  try {
+    window.sessionStorage.setItem('bandit.openWalkIn', '1')
+  } catch {
+    // Reservations still opens, and the form is one tap away.
+  }
+  openMenu('reservations')
+}
+
 function openMenu(id) {
   window.dispatchEvent(new CustomEvent('bandit:open-menu', { detail: id }))
 }
 
-function SummaryCard({ icon, label, value, children, testId, onClick, active = false }) {
+function SummaryCard({ icon, label, value, children, testId, active = false }) {
   return (
     <Box
       data-testid={testId}
-      onClick={onClick}
       sx={{
-        p: 2,
+        p: 1.5,
         borderRadius: 2,
         border: '1px solid',
         borderColor: active ? 'primary.light' : 'divider',
         bgcolor: 'background.paper',
-        minHeight: 128,
+        minHeight: 112,
+        minWidth: 0,
         textAlign: 'left',
-        cursor: onClick ? 'pointer' : 'default',
         width: '100%',
         color: 'inherit',
       }}
@@ -124,7 +117,7 @@ function SummaryCard({ icon, label, value, children, testId, onClick, active = f
           {label}
         </Typography>
       </Stack>
-      <Typography variant="h4" sx={{ fontWeight: 800, lineHeight: 1.15, mb: 1 }}>
+      <Typography variant="h6" sx={{ fontWeight: 800, lineHeight: 1.2, mb: 0.75 }}>
         {value}
       </Typography>
       {children}
@@ -185,6 +178,10 @@ function VenueOperationsBoard() {
   const canStop = caps.runsMachines
   const atDesk = caps.frontDesk
   const canControl = caps.venueAdmin
+  const profile = venueCtx?.venue?.policyProfile || 'booking'
+  // Only a booking venue has the Reservations screen. A training venue runs cohort seats.
+  const takesBookings = profile === 'booking'
+  const training = profile === 'training'
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [bookNote, setBookNote] = useState('')
@@ -192,25 +189,22 @@ function VenueOperationsBoard() {
   const [liveById, setLiveById] = useState({})
   const [zone, setZone] = useState('')
   const [hours, setHours] = useState('')
-  const [commandNote, setCommandNote] = useState('')
   const [stopping, setStopping] = useState('')
   const [selectedId, setSelectedId] = useState('')
   const [live, setLive] = useState(null)
-  const [pingDraft, setPingDraft] = useState('10')
   const [reloadKey, setReloadKey] = useState(0)
-  const [starting, setStarting] = useState('')
-  const [sessionStarting, setSessionStarting] = useState('')
   const [startConfirmId, setStartConfirmId] = useState('')
   const [safetyStopConfirmId, setSafetyStopConfirmId] = useState('')
   const [stopAllConfirmOpen, setStopAllConfirmOpen] = useState(false)
   const [stoppingAll, setStoppingAll] = useState(false)
-  const [serviceBusy, setServiceBusy] = useState('')
-  const [stopConfirm, setStopConfirm] = useState(null)
+  const [switching, setSwitching] = useState(null)
   const [scanOpen, setScanOpen] = useState(false)
   const [scanNote, setScanNote] = useState('')
   const [alertKey, setAlertKey] = useState('')
   const [clockNow, setClockNow] = useState(() => Date.now())
   const [checkingIn, setCheckingIn] = useState('')
+
+  const machinesNow = useMachineCommands(venueId, () => setReloadKey((value) => value + 1))
 
   const load = useCallback(async () => {
     if (venueCtx && venueCtx.ready === false) return
@@ -253,6 +247,7 @@ function VenueOperationsBoard() {
       timeZone,
       turnoverTargetSeconds: venueTurnoverSeconds(venue),
       holdMinutes: Number(venue.holdMinutes) > 0 ? Number(venue.holdMinutes) : 10,
+      blocks: Object.fromEntries((availability.data?.machines || []).map((machine) => [machine.instanceId, machine.blocks])),
     }))
     setZone(venueZoneLabel(timeZone, now))
     setHours(availability.error ? '' : hoursLine(availability.data, timeZone))
@@ -279,95 +274,55 @@ function VenueOperationsBoard() {
     setCheckingIn(slotId)
     const result = await checkInReservation(slotId)
     setCheckingIn('')
-    setCommandNote(result.error || 'Checked in. Eligible to play once the gate is clear.')
-    if (!result.error) setReloadKey((value) => value + 1)
+    if (result.error) {
+      machinesNow.say('check-in', { severity: 'error', text: result.error })
+      return
+    }
+    const readiness = playReadinessText(result.data?.readiness)
+    machinesNow.say('check-in', readiness && readiness !== 'Eligible to Play'
+      ? { severity: 'warning', text: `Checked in. ${readiness}` }
+      : { severity: 'success', text: 'Checked in. Eligible to Play' })
+    setReloadKey((value) => value + 1)
   }
 
-  const remoteStop = async (instanceId) => {
-    setSafetyStopConfirmId('')
-    setStopping(instanceId)
-    setCommandNote('')
-    const result = await sendMachineCommand(venueId, instanceId, { type: 'safety-stop' })
+  const nameOf = (instanceId) => (board?.cards || []).find((card) => card.instanceId === instanceId)?.displayName || instanceId
+
+  const command = async (instanceId, payload, names = {}) => {
+    setStopping(payload.type === 'safety-stop' ? instanceId : '')
+    const sent = await machinesNow.ask(instanceId, payload, { machineName: nameOf(instanceId), ...names })
     setStopping('')
-    setCommandNote(result.error || 'Safety stop sent. The machine applies it on its next ping.')
-    if (!result.error) setReloadKey((value) => value + 1)
+    return sent
+  }
+
+  const remoteStop = (instanceId) => {
+    setSafetyStopConfirmId('')
+    return command(instanceId, { type: 'safety-stop' })
   }
 
   const startPlayerSession = async (card) => {
-    setSessionStarting(card.instanceId)
-    setCommandNote('')
-    const [auth, config] = await Promise.all([getAuthInfo(), getConfig()])
-    const bootstrap = bootstrapMediaForLocalSim({ mediaId: card.mediaId }, config.data?.profile, card.mediaId)
-    if (bootstrap && auth.data?.deviceId && card.instanceId === auth.data.deviceId) {
-      const started = await startSession({
-        userId: card.playerUserId,
-        displayName: card.playerName || card.playerUserId,
-        mediaId: card.mediaId,
-        testMedia: true,
-        simulationMode: bootstrap.simulationMode,
-        deterministicConfig: bootstrap.deterministicConfig,
-        capabilities: bootstrap.capabilities,
-      })
-      setSessionStarting('')
-      if (started.error) {
-        setCommandNote(started.error)
-        return
-      }
-      setCommandNote(`Session started for ${card.playerName || 'the player'} on ${card.displayName}`)
-      setReloadKey((value) => value + 1)
-      if (canControl) setSelectedId(card.instanceId)
-      return
-    }
-    const result = await createSession({
-      userId: card.playerUserId,
-      instanceId: card.instanceId,
-      mediaId: card.mediaId || undefined,
-      venueId,
-      reservationId: card.reservationId || undefined,
-    })
-    setSessionStarting('')
-    if (result.error) {
-      const message = result.error?.message || result.error?.error || result.error
-      setCommandNote(typeof message === 'string' ? message : 'Could not start the session')
-      return
-    }
-    setCommandNote(`Session started for ${card.playerName || 'the player'} on ${card.displayName}`)
-    setReloadKey((value) => value + 1)
-    if (canControl) setSelectedId(card.instanceId)
+    await command(card.instanceId, {
+      type: 'session-start',
+      reservationId: card.reservationId,
+      ...(card.mediaId ? { mediaId: card.mediaId } : {}),
+    }, { playerName: card.playerName })
   }
 
-  const remoteStart = async (instanceId) => {
+  const remoteStart = (instanceId) => {
     setStartConfirmId('')
-    setStarting(instanceId)
-    setCommandNote('')
-    const result = await sendMachineCommand(venueId, instanceId, { type: 'safety-start' })
-    setStarting('')
-    setCommandNote(result.error || 'Safety start sent. The machine releases the stop on its next ping.')
-    if (!result.error) setReloadKey((value) => value + 1)
+    return command(instanceId, { type: 'safety-start' })
   }
 
   const stopAllMachines = async () => {
     setStopAllConfirmOpen(false)
-    const targets = (board?.cards || [])
-      .map((card) => {
-        const liveMachine = liveById[card.instanceId] || {}
-        const status = machineLiveStatus(card, liveMachine, new Date())
-        return status.remoteStopAvailable || status.key === 'operating' ? card.instanceId : null
-      })
-      .filter(Boolean)
-    if (!targets.length) {
-      setCommandNote('No machines are operating for a remote stop.')
-      return
-    }
     setStoppingAll(true)
-    setCommandNote('')
-    const results = await Promise.all(targets.map((id) => sendMachineCommand(venueId, id, { type: 'safety-stop' })))
+    await machinesNow.stopAll()
     setStoppingAll(false)
-    const failed = results.filter((result) => result.error).length
-    setCommandNote(failed
-      ? `Stop All sent with ${failed} failure${failed === 1 ? '' : 's'}.`
-      : `Safety stop sent to ${targets.length} machine${targets.length === 1 ? '' : 's'}.`)
-    setReloadKey((value) => value + 1)
+  }
+
+  const switchTitle = (item) => {
+    const target = switching
+    setSwitching(null)
+    command(target.instanceId, { type: 'session-title', mediaId: item.mediaId }, { titleName: item.name || item.title })
   }
 
   const checkInByPass = async (raw) => {
@@ -444,11 +399,11 @@ function VenueOperationsBoard() {
 
   const headerActions = (
     <>
-      {atDesk ? (
+      {atDesk && takesBookings ? (
         <Button
           variant="outlined"
           startIcon={<AddIcon />}
-          onClick={() => openMenu('reservations')}
+          onClick={openWalkIn}
           sx={{ minHeight: 44 }}
           data-testid="venue-new-walk-in"
         >
@@ -471,7 +426,7 @@ function VenueOperationsBoard() {
           color="error"
           variant="outlined"
           startIcon={<StopIcon />}
-          disabled={stoppingAll || !board?.cards?.length}
+          disabled={stoppingAll || Boolean(board && !board.cards?.length)}
           onClick={() => setStopAllConfirmOpen(true)}
           sx={{ minHeight: 44, fontWeight: 700 }}
           data-testid="venue-stop-all"
@@ -485,6 +440,7 @@ function VenueOperationsBoard() {
   if (selectedId) {
     return (
       <MachineViewFrame
+        key={selectedId}
         title={board?.cards?.find((card) => card.instanceId === selectedId)?.displayName || 'Machine'}
         backLabel="Venue Dashboard"
         onBack={() => setSelectedId('')}
@@ -492,6 +448,7 @@ function VenueOperationsBoard() {
         instanceId={selectedId}
         live={live}
         onOpenInstance={setSelectedId}
+        commands={machinesNow}
       />
     )
   }
@@ -504,20 +461,18 @@ function VenueOperationsBoard() {
       tone="immersive"
     >
       <LoadingOverlay
-        open={(loading && !board) || Boolean(stopping || starting || sessionStarting || checkingIn) || stoppingAll}
+        open={(loading && !board) || Boolean(stopping || checkingIn) || stoppingAll}
         message={
           stoppingAll ? 'Stopping machines…'
             : stopping ? 'Sending safety stop…'
-              : starting ? 'Sending safety start…'
-                : sessionStarting ? 'Starting the session…'
-                  : checkingIn ? 'Checking in…'
-                    : 'Loading the venue…'
+              : checkingIn ? 'Checking in…'
+                : 'Loading the venue…'
         }
       />
       <Stack spacing={2.5} data-testid="venue-dashboard">
         {error ? <Alert severity="error">{error}</Alert> : null}
         {bookNote ? <Alert severity="warning">{bookNote}</Alert> : null}
-        {commandNote ? <Alert severity="info" data-testid="venue-command-note">{commandNote}</Alert> : null}
+        <MachineNotes notes={machinesNow.notes} onClose={machinesNow.clear} testId="venue-command-note" />
         {scanNote ? <Alert severity="info" data-testid="venue-scan-note" onClose={() => setScanNote('')}>{scanNote}</Alert> : null}
 
         {board ? (
@@ -525,7 +480,7 @@ function VenueOperationsBoard() {
             <Box
               sx={{
                 display: 'grid',
-                gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', xl: 'repeat(5, 1fr)' },
+                gridTemplateColumns: { xs: '1fr 1fr', sm: 'repeat(3, minmax(0, 1fr))', lg: 'repeat(5, minmax(0, 1fr))' },
                 gap: 1.5,
               }}
             >
@@ -574,18 +529,22 @@ function VenueOperationsBoard() {
                   {`Avg Turnover: ${summary?.turnover?.averageSeconds == null ? '\u2014' : formatClock(summary.turnover.averageSeconds)}`}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {`Target: ${formatTurnoverLabel(summary?.turnover?.targetSeconds ?? 300)} (Configurable)`}
+                  {`Target: ${formatTurnoverLabel(summary?.turnover?.targetSeconds ?? 300)}`}
                 </Typography>
               </SummaryCard>
 
               <SummaryCard
                 testId="venue-stat-book"
                 icon={<EventAvailableIcon fontSize="small" />}
-                label="Today's Bookings"
+                label={training ? "Today's Cohort Seats" : "Today's Bookings"}
                 value={`${summary?.bookings?.total ?? board.onTheBook} Total`}
               >
                 <Typography variant="body2" color="text.secondary">
-                  {`${summary?.bookings?.checkedIn || 0} Checked In · ${summary?.bookings?.walkIns || 0} Waiting Walk-ins`}
+                  {[
+                    `${summary?.bookings?.checkedIn || 0} Checked In`,
+                    `${summary?.bookings?.completed || 0} Completed`,
+                    ...(takesBookings ? [`${summary?.bookings?.walkIns || 0} Waiting Walk-ins`] : []),
+                  ].join(' · ')}
                 </Typography>
               </SummaryCard>
 
@@ -605,47 +564,50 @@ function VenueOperationsBoard() {
                 testId="venue-stat-alerts"
                 icon={<WarningAmberIcon fontSize="small" />}
                 label="Open Alerts"
-                value={`${summary?.alerts?.actionNeeded || board.attention} Action Needed`}
+                value={`${summary?.alerts?.actionNeeded ?? board.attention} Action Needed`}
                 active={Boolean(alertKey)}
-                onClick={() => {
-                  const first = summary?.alerts?.items?.[0]?.key
-                  if (!first) return
-                  setAlertKey((current) => (current ? '' : first))
-                }}
               >
-                <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
-                  {(summary?.alerts?.safetyStops || 0) > 0 ? (
-                    <StatusPill tone="error" label={`${summary.alerts.safetyStops} SAFETY_STOP`} />
-                  ) : null}
-                  {(summary?.alerts?.flaggedBookings || 0) > 0 ? (
-                    <StatusPill tone="default" label={`${summary.alerts.flaggedBookings} Flagged Booking`} />
-                  ) : null}
-                  {board.openIncidents ? (
-                    <StatusPill tone="warning" label={`${board.openIncidents} Incidents`} />
-                  ) : null}
-                </Stack>
-                {(summary?.alerts?.items || []).length > 0 ? (
-                  <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ mt: 1 }}>
+                {(summary?.alerts?.items || []).length || board.openIncidents ? (
+                  <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
                     {summary.alerts.items.map((item) => (
                       <Chip
                         key={item.key}
                         size="small"
                         label={item.label}
                         data-testid={`venue-alert-${item.key}`}
-                        onClick={(event) => {
-                          event.stopPropagation()
-                          setAlertKey((current) => (current === item.key ? '' : item.key))
-                        }}
+                        aria-pressed={alertKey === item.key}
+                        onClick={() => setAlertKey((current) => (current === item.key ? '' : item.key))}
                         sx={{
+                          minHeight: 32,
                           fontWeight: 700,
                           border: alertKey === item.key ? '1px solid #9EE7F0' : '1px solid transparent',
                         }}
                       />
                     ))}
+                    {board.openIncidents ? (
+                      <Chip
+                        size="small"
+                        label={`${board.openIncidents} open incident${board.openIncidents === 1 ? '' : 's'}`}
+                        data-testid="venue-alert-incidents"
+                        onClick={() => openMenu('incidents')}
+                        sx={{ minHeight: 32, fontWeight: 700 }}
+                      />
+                    ) : null}
                   </Stack>
-                ) : null}
+                ) : (
+                  <Typography variant="body2" color="text.secondary">Nothing needs attention.</Typography>
+                )}
               </SummaryCard>
             </Box>
+            {alertKey ? (
+              <Alert
+                severity="info"
+                data-testid="venue-alert-filter"
+                action={<Button color="inherit" onClick={() => setAlertKey('')} sx={{ minHeight: 44 }}>Show all machines</Button>}
+              >
+                {`Showing the machines with: ${summary?.alerts?.items?.find((item) => item.key === alertKey)?.label || 'no open alert of this kind'}.`}
+              </Alert>
+            ) : null}
 
             <Stack spacing={0.5}>
             <Stack
@@ -694,7 +656,7 @@ function VenueOperationsBoard() {
                         disabled={checkingIn === arrival.slotId}
                         onClick={() => checkInArrival(arrival.slotId)}
                         data-testid={`venue-arrival-checkin-${arrival.slotId}`}
-                        sx={{ minHeight: 28, py: 0 }}
+                        sx={{ minHeight: 44, py: 0 }}
                       >
                         {checkingIn === arrival.slotId ? 'Checking in' : 'Check In'}
                       </Button>
@@ -708,7 +670,7 @@ function VenueOperationsBoard() {
               <Typography component="h3" variant="h6" sx={{ fontWeight: 700, lineHeight: 1.1, my: 0 }}>
                 Machine Status
               </Typography>
-              <Button variant="text" onClick={() => setReloadKey((value) => value + 1)} sx={{ minHeight: 28, py: 0 }} data-testid="venue-dashboard-refresh">
+              <Button variant="text" onClick={() => setReloadKey((value) => value + 1)} sx={{ minHeight: 44, py: 0 }} data-testid="venue-dashboard-refresh">
                 Refresh
               </Button>
             </Stack>
@@ -759,7 +721,13 @@ function VenueOperationsBoard() {
                   const startedMs = Date.parse(card.turnover?.startedAt || '')
                   const elapsed = Number.isFinite(startedMs) ? Math.max(0, Math.round((clockNow - startedMs) / 1000)) : 0
                   const overTarget = Boolean(card.turnover) && elapsed > card.turnover.targetSec
-                  const gateText = card.gate?.ok === false ? (card.gate.reason || 'Gate refused') : 'Gate OK'
+                  const gateText = card.block?.now ? card.block.text : card.gate.reason
+                  const nextText = [
+                    card.nextBooking ? `Next: ${card.nextBooking.time} (${card.nextBooking.name})` : '',
+                    card.nextBooking?.ready === false ? card.nextBooking.readiness : '',
+                    card.block && !card.block.now ? card.block.text : '',
+                  ].filter(Boolean).join(' · ')
+                  const waiting = machinesNow.pending.includes(card.instanceId)
                   const openCard = () => setSelectedId(card.instanceId)
                   return (
                     <Box
@@ -774,7 +742,7 @@ function VenueOperationsBoard() {
                         borderColor: mode === 'operating' ? (card.groupColor || '#49c07a') : (overTarget ? '#FFD59A' : 'divider'),
                         bgcolor: mode === 'operating' ? 'rgba(15, 154, 82, 0.08)' : 'background.paper',
                         position: 'relative',
-                        height: mode === 'idle' ? 74 : 'auto',
+                        minHeight: 74,
                         overflow: 'hidden',
                         boxSizing: 'border-box',
                       }}
@@ -793,10 +761,11 @@ function VenueOperationsBoard() {
                           }}
                         />
                       ) : null}
-                      <Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between" sx={{ mb: 0.5 }}>
-                        <Typography component="h4" variant="body2" sx={{ fontWeight: 700 }} noWrap>
+                      <Stack direction="row" spacing={0.75} useFlexGap alignItems="center" justifyContent="space-between" sx={{ mb: 0.5, flexWrap: 'wrap' }}>
+                        <Typography component="h4" variant="body2" sx={{ fontWeight: 700, overflowWrap: 'anywhere' }}>
                           {named}
                         </Typography>
+                        <SimulatedChip when={liveMachine.simulated} testId={`venue-simulated-${card.instanceId}`} />
                         <StatusPill
                           tone={status.tone}
                           label={mode === 'turnover' ? 'USER_STANDBY' : status.label}
@@ -806,11 +775,14 @@ function VenueOperationsBoard() {
                       {mode === 'operating' ? (
                         <Stack spacing={0.25} sx={{ mb: 0.75 }} data-testid={`venue-booking-${card.instanceId}`}>
                           <Typography variant="body2" noWrap>
-                            {[card.groupName, card.playerName].filter(Boolean).join(' · ') || card.playerName || 'Player'}
+                            {[card.groupName, card.playerName].filter(Boolean).join(' · ') || 'Running with no Player session'}
                           </Typography>
                           <Typography variant="caption" noWrap data-testid={`venue-link-${card.instanceId}`}>
                             {[card.mediaName || 'Title not selected', timer || 'Session open'].join(' · ')}
                           </Typography>
+                          {nextText ? (
+                            <Typography variant="caption" color="text.secondary" noWrap data-testid={`venue-next-${card.instanceId}`}>{nextText}</Typography>
+                          ) : null}
                         </Stack>
                       ) : null}
                       {mode === 'turnover' ? (
@@ -833,19 +805,18 @@ function VenueOperationsBoard() {
                       {mode === 'idle' ? (
                         <Typography variant="body2" noWrap data-testid={`venue-booking-${card.instanceId}`}>
                           <Box component="span" data-testid={`venue-link-${card.instanceId}`}>{gateText}</Box>
-                          {card.nextBooking
-                            ? ` · Next: ${card.nextBooking.time} (${card.nextBooking.name})${card.nextBooking.ready === false ? ` · ${card.nextBooking.readiness}` : ''}`
-                            : ' · Next: None'}
+                          {card.checkInStatus ? ` · ${card.playerName || 'Player'} · ${card.checkInLabel} · ${card.reservationTime}` : ''}
+                          {` · ${nextText || 'Next: None'}`}
                         </Typography>
                       ) : null}
                       {mode !== 'operating' && mode !== 'turnover' && mode !== 'idle' ? (
                         <>
                           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }} data-testid={`venue-link-${card.instanceId}`}>
                             {mode === 'safety_stop' ? `Safety Stop · ${detail || healthLabel(card.healthState)}` : (detail || healthLabel(card.healthState))}
-                            {card.flaggedBooking && !String(detail).includes('flagged') ? ' · Booking flagged' : ''}
+                            {card.flaggedBooking && !String(detail).toLowerCase().includes('flagged') ? ' · Booking flagged' : ''}
                           </Typography>
                           <Typography variant="body2" sx={{ mb: 1.5 }} data-testid={`venue-booking-${card.instanceId}`}>
-                            {card.playerName || card.nextBooking?.name || gateText}
+                            {card.playerName || nextText || 'Next: None'}
                           </Typography>
                         </>
                       ) : null}
@@ -856,41 +827,63 @@ function VenueOperationsBoard() {
                             color="error"
                             disabled={stopping === card.instanceId}
                             onClick={() => setSafetyStopConfirmId(card.instanceId)}
-                            sx={{ minHeight: 40 }}
+                            sx={{ minHeight: 44 }}
                             data-testid={`venue-safety-stop-${card.instanceId}`}
                           >
                             {stopping === card.instanceId ? 'Sending stop' : 'Safety Stop'}
                           </Button>
                         ) : null}
+                        {canStop && training && status.key === 'operating' && card.playerUserId ? (
+                          <>
+                            <Button
+                              variant="outlined"
+                              disabled={waiting}
+                              onClick={() => command(card.instanceId, { type: status.paused ? 'session-resume' : 'session-pause' })}
+                              sx={{ minHeight: 44 }}
+                              data-testid={`venue-${status.paused ? 'resume' : 'pause'}-${card.instanceId}`}
+                            >
+                              {status.paused ? 'Resume' : 'Pause'}
+                            </Button>
+                            <Button
+                              variant="outlined"
+                              disabled={waiting}
+                              onClick={() => setSwitching({ instanceId: card.instanceId, machineName: card.displayName, mediaId: card.mediaId })}
+                              sx={{ minHeight: 44 }}
+                              data-testid={`venue-switch-${card.instanceId}`}
+                            >
+                              Switch Scenario
+                            </Button>
+                          </>
+                        ) : null}
                         {canStop && status.key === 'safety_stop' ? (
                           <Button
                             variant="outlined"
                             color="success"
-                            disabled={starting === card.instanceId}
+                            disabled={waiting}
                             onClick={() => setStartConfirmId(card.instanceId)}
-                            sx={{ minHeight: 40 }}
+                            sx={{ minHeight: 44 }}
                             data-testid={`venue-safety-start-${card.instanceId}`}
                           >
-                            {starting === card.instanceId ? 'Sending start' : 'Safety Start'}
+                            Safety Start
                           </Button>
                         ) : null}
-                        {canStartSession(card, status) ? (
+                        {canStop && !card.block?.now && canStartSession(card, status) ? (
                           <Button
                             variant="contained"
                             startIcon={<PlayArrowIcon />}
-                            disabled={sessionStarting === card.instanceId}
+                            disabled={waiting}
                             onClick={() => startPlayerSession(card)}
-                            sx={{ minHeight: 40 }}
+                            sx={{ minHeight: 44 }}
                             data-testid={`venue-start-session-${card.instanceId}`}
                           >
-                            {sessionStarting === card.instanceId ? 'Starting' : 'Start Session'}
+                            {waiting ? 'Starting' : training ? 'Start Run' : 'Start Session'}
                           </Button>
                         ) : null}
-                        {atDesk && card.flaggedBooking && status.key === 'offline' ? (
+                        {atDesk && takesBookings && card.bookings.length > 0 && (status.key === 'offline' || status.key === 'link_down') ? (
                           <Button
                             variant="outlined"
                             onClick={() => openMenu('reservations')}
-                            sx={{ minHeight: 40 }}
+                            sx={{ minHeight: 44 }}
                             data-testid={`venue-reassign-${card.instanceId}`}
                           >
                             Reassign
@@ -900,7 +893,7 @@ function VenueOperationsBoard() {
                           <Button
                             variant="outlined"
                             onClick={openCard}
-                            sx={{ minHeight: 32 }}
+                            sx={{ minHeight: 44 }}
                             data-testid={`venue-open-machine-${card.instanceId}`}
                           >
                             Inspect
@@ -939,10 +932,19 @@ function VenueOperationsBoard() {
           </Button>
         </DialogActions>
       </Dialog>
+      <TitleSwitchDialog
+        open={Boolean(switching)}
+        venueId={venueId}
+        currentMediaId={switching?.mediaId}
+        machineName={switching?.machineName}
+        noun="Scenario"
+        onClose={() => setSwitching(null)}
+        onPick={switchTitle}
+      />
       <SafetyStopConfirmDialog
         open={Boolean(safetyStopConfirmId)}
         scope="machine"
-        targetLabel={(board?.cards || []).find((m) => m.instanceId === safetyStopConfirmId)?.displayName || safetyStopConfirmId}
+        targetLabel={nameOf(safetyStopConfirmId)}
         confirming={stopping === safetyStopConfirmId}
         onCancel={() => setSafetyStopConfirmId('')}
         onConfirm={() => remoteStop(safetyStopConfirmId)}

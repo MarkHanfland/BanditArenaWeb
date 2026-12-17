@@ -11,6 +11,7 @@ import { buildDirectory, filterCustomers, isOpen } from './accounts/accountsDire
 import CustomerCard from './accounts/CustomerCard'
 import DeactivateDialog from './accounts/DeactivateDialog'
 import NewCustomerDialog from './accounts/NewCustomerDialog'
+import PublicEnrollment from './accounts/PublicEnrollment'
 import RecordDialog from './accounts/RecordDialog'
 
 const DEACTIVATE = {
@@ -200,6 +201,7 @@ export default function AccountsPage() {
             />
           ))}
         </Box>
+        <PublicEnrollment />
       </Stack>
 
       {editing ? (

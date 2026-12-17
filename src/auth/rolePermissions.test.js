@@ -15,7 +15,7 @@ const menus = (...groups) => new Set(getAllowedMenuIds(as(...groups)))
 // FR-SW-UI-014: each role in the FR-SW-AUTH-001 table sees only its permitted menus.
 test('Front Desk sees reservations, Player lookup, and incidents only', () => {
   assert.deepEqual([...menus('bandit-front-desk')].sort(), ['incidents', 'reservations', 'users', 'venue'])
-  assert.ok(!menus('bandit-front-desk').has('venue-hours'))
+  assert.ok(!menus('bandit-front-desk').has('venue-configuration'))
   assert.ok(!menus('bandit-front-desk').has('audit'))
   assert.ok(!menus('bandit-front-desk').has('notifications'))
 })
@@ -37,7 +37,7 @@ test('Account Owner sees venue pages, billing, incidents and audit, but no fleet
 
 test('Venue Administrator sees venue pages, no billing or fleet', () => {
   const m = menus('bandit-venue-admin')
-  assert.ok(m.has('venue') && m.has('reservations') && m.has('staff') && m.has('venue-hours') && m.has('venue-configuration') && m.has('venue-machines') && m.has('media'))
+  assert.ok(m.has('venue') && m.has('reservations') && m.has('staff') && m.has('venue-configuration') && m.has('venue-machines') && m.has('media'))
   assert.ok(!m.has('media-catalog'))
   assert.ok(!m.has('dashboard'))
   assert.ok(!m.has('billing') && !m.has('fleet') && !m.has('accounts') && !m.has('onboarding'))
@@ -45,7 +45,7 @@ test('Venue Administrator sees venue pages, no billing or fleet', () => {
 
 test('Technician and Fleet Administrator see fleet pages, no business pages', () => {
   const tech = menus('bandit-technician')
-  assert.ok(tech.has('support') && tech.has('diagnostics') && tech.has('media') && !tech.has('media-catalog') && !tech.has('reservations'))
+  assert.ok(tech.has('support') && tech.has('diagnostics') && !tech.has('media') && !tech.has('media-catalog') && !tech.has('reservations'))
   const fleet = menus('bandit-fleet-admin')
   assert.ok(fleet.has('fleet') && !fleet.has('reservations') && !fleet.has('staff'))
   assert.ok(!fleet.has('audit'), 'Fleet Administrator cannot call the audit trail')
@@ -90,6 +90,8 @@ test('capabilities follow the ownership chains', () => {
   const operator = cloudCapabilities(as('bandit-operator'))
   assert.ok(operator.runsMachines && !operator.frontDesk && !operator.venueAdmin)
   assert.ok(!billing.runsMachines)
+  const instructor = cloudCapabilities(as('bandit-instructor'))
+  assert.ok(instructor.runsMachines && !instructor.frontDesk && !instructor.venueAdmin)
 })
 
 // FR-SW-UI-018: each role lands on the first page of its job.
@@ -161,7 +163,7 @@ test('Fleet Administrator venue menus stay hidden until a venue is chosen', () =
   assert.equal(fleetVenueGated(['bandit-fleet-admin', 'bandit-venue-admin']), false)
   const withoutVenue = [...getAllowedMenuIds(as('bandit-fleet-admin'))]
   assert.ok(withoutVenue.includes('fleet'))
-  assert.ok(!withoutVenue.includes('venue-hours'))
+  assert.ok(!withoutVenue.includes('venue-configuration'))
   const withVenue = [...getAllowedMenuIds(as('bandit-fleet-admin'), { venueId: 'venue-demo-001' })]
-  assert.ok(withVenue.includes('venue-hours'))
+  assert.ok(withVenue.includes('venue-configuration'))
 })

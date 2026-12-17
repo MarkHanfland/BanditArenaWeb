@@ -20,6 +20,7 @@ import {
   Typography,
 } from '@mui/material'
 import PageScaffold from '../../components/shared/PageScaffold'
+import SimulatedChip from '../../components/shared/SimulatedChip'
 import {
   exportSession,
   getSessionMetrics,
@@ -479,7 +480,10 @@ export default function SessionHistoryPage({ initialUserId = null } = {}) {
                     {row.sessionId}
                   </TableCell>
                   <TableCell>
-                    <Chip size="small" label={row.status || '—'} color={statusColor(row.status)} />
+                    <Stack direction="row" spacing={0.5} useFlexGap flexWrap="wrap">
+                      <Chip size="small" label={row.status || '—'} color={statusColor(row.status)} />
+                      <SimulatedChip when={row.simulated} testId={`session-simulated-${row.sessionId}`} />
+                    </Stack>
                   </TableCell>
                   <TableCell>{formatWhen(row.startTime)}</TableCell>
                   <TableCell>{formatDuration(row.durationDisplay)}</TableCell>
@@ -542,7 +546,7 @@ export default function SessionHistoryPage({ initialUserId = null } = {}) {
                 Treadmill: {formatTreadmillLabel(selected || {})}
                 {selected?.instanceId ? ` (${selected.instanceId})` : ''}
               </Typography>
-              <Typography variant="body2">Status: {selected?.status || '—'}</Typography>
+              <Typography variant="body2">Status: {selected?.status || '—'}{selected?.simulated ? ' · Simulated' : ''}</Typography>
               <Typography variant="body2">Started: {formatWhen(selected?.startTime)}</Typography>
               <Typography variant="body2">
                 Duration: {formatDuration(resolveDurationSeconds(selected))}

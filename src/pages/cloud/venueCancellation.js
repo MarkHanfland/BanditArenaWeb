@@ -32,6 +32,7 @@ export function cancellationFormFromVenue(venue) {
       ? policy.playerCancelUntil
       : 'day_before',
     individualHoldHours: String(policy.individualHoldHours ?? DEFAULT_HOURS),
+    groupLateHours: String(policy.groupLateHours ?? policy.groupAcceptHours ?? DEFAULT_HOURS),
     groupAcceptHours: String(policy.groupAcceptHours ?? DEFAULT_HOURS),
   }
 }
@@ -60,7 +61,7 @@ export function cancellationPatch(form, venue) {
   const before = cancellationFormFromVenue(venue)
   const policy = {}
   if (form.playerCancelUntil !== before.playerCancelUntil) policy.playerCancelUntil = form.playerCancelUntil
-  for (const key of ['individualHoldHours', 'groupAcceptHours']) {
+  for (const key of ['individualHoldHours', 'groupLateHours', 'groupAcceptHours']) {
     if (String(form[key]).trim() !== before[key]) policy[key] = Number(form[key])
   }
   return Object.keys(policy).length ? { reservationPolicy: policy } : {}

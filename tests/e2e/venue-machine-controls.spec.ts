@@ -26,7 +26,7 @@ test.describe('FR-SW-UI-018 remote machine controls on the venue dashboard', () 
     await mockConsoleApis(page, fixture);
     await signInAs(page, 'venueAdmin', { cloudConsole: true });
 
-    await expect(page.getByTestId('venue-link-i1')).toContainText('Gate OK');
+    await expect(page.getByTestId('venue-link-i1')).toContainText('Gate checked at start');
     await page.getByTestId('venue-open-machine-i1').click();
     await expect(page.getByTestId('machine-state-badge')).toContainText('USER_STANDBY');
     await page.getByTestId('machine-tab-services').click();
@@ -206,7 +206,8 @@ test.describe('FR-SW-UI-018 remote machine controls on the venue dashboard', () 
     await expect(page.getByTestId('venue-safety-stop-i1')).toBeVisible();
     await page.getByTestId('venue-stop-all').click();
     await page.getByTestId('safety-stop-confirm').click();
-    await expect(page.getByTestId('venue-command-note')).toContainText('Safety stop sent to 1 machine');
+    await expect(page.getByTestId('venue-command-note').last()).toContainText('Safety stop sent to 1 machine');
+    expect(fixture.stopAllCalls).toBe(1);
     expect(fixture.machineCommands.map((command) => command.type)).toEqual(['safety-start', 'safety-stop']);
     expect(refusable).toEqual([]);
   });

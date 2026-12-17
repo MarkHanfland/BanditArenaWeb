@@ -5,7 +5,9 @@ import {
   forgetAccountVenues, getMyRoleBindings, getVenue, listOperators, listVenues, setActiveTenant, setAccountVenues,
 } from '../api/cloud'
 import { fleetVenueGated } from '../auth/rolePermissions'
+import { TOKEN_REFRESHED } from '../auth/tokenRefreshed'
 import { isCloudDeployment } from '../config/runtime'
+import { hasUnsavedChanges, mayLeavePage } from './unsavedChanges'
 import {
   accountName, accountsOf, addRecent, belongsTo, customersFrom, openVenues, pickCustomer, pickVenue, recentChoices,
 } from './scopeAccess'
@@ -218,7 +220,7 @@ export function VenueProvider({ children, username, groups = [], deviceOnline = 
     const current = latest.current
     if (current.locked) return
     const pick = current.venues.find((venue) => venue.venueId === nextId)
-    if (!pick) return
+    if (!pick || (nextId !== current.venueId && !mayLeavePage())) return
     remember(current.customer?.customerId, pick.venueId)
     const operatorId = pick.operatorId || current.operatorId
     // Two venues of one customer can be in different accounts, so the request header moves with the venue.
@@ -234,6 +236,7 @@ export function VenueProvider({ children, username, groups = [], deviceOnline = 
         return ''
       }
     }
+    if (!mayLeavePage()) return ''
     return openScope({ customerId, venueId })
   }, [openScope, setVenueId])
 
@@ -241,6 +244,15 @@ export function VenueProvider({ children, username, groups = [], deviceOnline = 
   const refresh = useCallback(() => (cloud || latest.current.customer
     ? openScope({ customerId: latest.current.customer?.customerId, venueId: latest.current.venueId, reread: true })
     : loadDevice()), [cloud, loadDevice, openScope])
+
+  // A new sign-in token can carry other roles, so what the person may open is read again with it. A page with
+  // unsaved changes is left alone; the cloud still refuses anything they may no longer do.
+  useEffect(() => {
+    if (!cloud) return undefined
+    const reread = () => { if (latest.current.ready && !hasUnsavedChanges()) refresh() }
+    window.addEventListener(TOKEN_REFRESHED, reread)
+    return () => window.removeEventListener(TOKEN_REFRESHED, reread)
+  }, [cloud, refresh])
 
   const venue = scope.venues.find((item) => item.venueId === scope.venueId) || null
   const recent = useMemo(
@@ -274,7 +286,7 @@ export function useVenue() {
 }
 
 /** Keeps menu filtering in sync with the selected venue (Fleet Administrator gating + UI-022 profile). */
-export function VenueScopeSync({ onVenueId, onPolicyProfile, onMachineCount, onReady }) {
+export function VenueScopeSync({ onVenueId, onPolicyProfile, onMachineCount, onRide, onReady }) {
   const venueCtx = useVenue()
   const venueId = venueCtx?.venueId || ''
   const ready = Boolean(venueCtx?.ready)
@@ -287,6 +299,7 @@ export function VenueScopeSync({ onVenueId, onPolicyProfile, onMachineCount, onR
     if (!onMachineCount) return undefined
     if (!venueId) {
       onMachineCount(null)
+      onRide?.(false)
       return undefined
     }
     let cancelled = false
@@ -294,13 +307,15 @@ export function VenueScopeSync({ onVenueId, onPolicyProfile, onMachineCount, onR
       if (cancelled) return
       const machines = result?.data?.venue?.machines
       onMachineCount(Array.isArray(machines) ? machines.length : null)
+      onRide?.(Array.isArray(machines) && machines.some((machine) => machine.policyProfile === 'theme_park'))
     }).catch(() => {
       if (!cancelled) onMachineCount(null)
     })
     return () => {
       cancelled = true
     }
-  }, [onMachineCount, venueId])
+    // The list is a new one after a save, so a machine that became a ride is noticed.
+  }, [onMachineCount, onRide, venueId, venueCtx?.venues])
   return null
 }
 
@@ -310,7 +325,7 @@ export function SidebarVenuePrompt() {
   return (
     <Alert severity="info" sx={{ mx: 1, mt: 1, mb: 0.5 }} data-testid="sidebar-venue-prompt">
       <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>This venue</Typography>
-      Choose a venue to open site tools and hours.
+      Choose a venue to open its screens.
     </Alert>
   )
 }

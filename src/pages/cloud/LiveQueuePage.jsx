@@ -5,7 +5,6 @@ import {
   Button,
   Checkbox,
   Chip,
-  IconButton,
   LinearProgress,
   Tooltip,
   Dialog,
@@ -21,7 +20,6 @@ import {
   Typography,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
-import EditOutlinedIcon from '@mui/icons-material/EditOutlined'
 import GroupsIcon from '@mui/icons-material/Groups'
 import StopIcon from '@mui/icons-material/Stop'
 import LoadingOverlay from '../../components/shared/LoadingOverlay'
@@ -32,34 +30,37 @@ import { cloudCapabilities } from '../../auth/rolePermissions'
 import {
   addDispatchEntry,
   callNextRider,
-  dispatchMachine,
+  dispatchParty,
   getDispatchQueue,
   getMachineLive,
   listMedia,
   dropPartyRider,
   pauseDispatchQueue,
   reassignPartyBay,
-  stopAllDispatchMachines,
   removeDispatchEntry,
   updateDispatchEntry,
 } from '../../api/cloud'
 import { useVenue } from '../../session/VenueContext'
+import { MachineNotes, useMachineCommands } from '../../session/useMachineCommands'
 import MachineViewFrame from './machine/MachineViewFrame'
 import RideControlsDialog from './machine/RideControlsDialog'
 import {
   assignedBayList,
   boardingClockLabel,
+  canTakeParty,
   compareMachines,
   fleetHero,
-  fleetTileStyle,
   formatMmSs,
   formatTurnoverSeconds,
   formatUpdatedAgo,
+  gateStatusOf,
+  gateWords,
   groupTag,
   hexToRgba,
   isBoardingEntry,
   machineCounts,
   machineDisplayName,
+  machineTileStyle,
   partySizeLabel,
   pillInk,
   queueRowActions,
@@ -125,21 +126,23 @@ function MetricCard({ label, value, subtitle, icon, image, alert, testId }) {
   )
 }
 
-function FleetTile({ machine, cycleLengthMinutes, onView }) {
-  const style = fleetTileStyle(machine.dispatchState)
-  const hero = fleetHero(machine, cycleLengthMinutes)
+function FleetTile({ machine, cycleSeconds, onView }) {
+  const style = machineTileStyle(machine)
+  const hero = fleetHero(machine, cycleSeconds)
   const state = machine.dispatchState || 'ready'
-  const quiet = state === 'ready'
-  const grouped = !quiet && ['loading', 'in_cycle', 'unloading'].includes(state) && machine.color
+  // A stop, a lost link, or a machine that never answered is louder than the party's color.
+  const trouble = ['stopped', 'offline'].includes(gateStatusOf(machine)) || machine.startStatus === 'no_answer' || Boolean(machine.startError)
+  const quiet = state === 'ready' && !trouble
+  const grouped = !trouble && !quiet && ['loading', 'in_cycle', 'unloading'].includes(state) && machine.color
   const border = machine.unloadOverTarget ? '#ff6f00' : (grouped ? machine.color : style.border)
-  const groupLabel = quiet ? '' : [machine.queueCode, machine.colorName].filter(Boolean).join(' · ')
+  const groupLabel = state === 'ready' ? '' : [machine.queueCode, machine.colorName].filter(Boolean).join(' · ')
   return (
     <Box
       component="button"
       type="button"
       onClick={() => onView(machine)}
       data-testid={`lq-machine-${machine.instanceId}`}
-      aria-label={`${machineDisplayName(machine)}, ${style.label}`}
+      aria-label={`${machineDisplayName(machine)}, ${style.label}, ${hero.primary}`}
       sx={{
         width: '100%',
         minHeight: 118,
@@ -179,7 +182,7 @@ function FleetTile({ machine, cycleLengthMinutes, onView }) {
         <LinearProgress
           variant="determinate"
           value={hero.progress ?? 0}
-          aria-label={hero.primary}
+          aria-hidden
           sx={{
             height: 10,
             borderRadius: 99,
@@ -248,26 +251,6 @@ function GroupTagChip({ tag }) {
 }
 
 function QueueActionButton({ action, locked, entry, onAction }) {
-  if (action.secondary) {
-    return (
-      <Tooltip title={action.label}>
-        <span className={action.hoverOnly ? 'lq-hover-edit' : undefined}>
-          <IconButton
-            size="small"
-            aria-label={action.label}
-            disabled={locked}
-            onClick={(event) => {
-              event.stopPropagation()
-              onAction(entry, action.id)
-            }}
-            data-testid={`lq-${action.id}-${entry.entryId}`}
-          >
-            <EditOutlinedIcon fontSize="small" />
-          </IconButton>
-        </span>
-      </Tooltip>
-    )
-  }
   const button = (
     <Button
       size="small"
@@ -279,11 +262,13 @@ function QueueActionButton({ action, locked, entry, onAction }) {
         onAction(entry, action.id)
       }}
       data-testid={`lq-${action.id}-${entry.entryId}`}
-      sx={action.variant === 'outlined' && entry.color
-        ? { borderColor: entry.color, color: entry.color }
-        : (action.primary && action.variant !== 'outlined' && !locked && entry.color
+      sx={{
+        minHeight: 44,
+        ...(action.variant === 'outlined' && entry.color && !action.secondary ? { borderColor: entry.color, color: entry.color } : {}),
+        ...(action.primary && action.variant !== 'outlined' && !locked && entry.color
           ? { bgcolor: entry.color, color: pillInk(entry.color), '&:hover': { bgcolor: entry.color, filter: 'brightness(1.08)' } }
-          : undefined)}
+          : {}),
+      }}
     >
       {action.label}
     </Button>
@@ -307,7 +292,6 @@ function QueueCard({ entry, position = 0, machines, actions, canOperate, canRun,
   return (
     <Box
       data-testid={`lq-card-${entry.entryId}`}
-      onClick={boarding ? () => onOpenBays(entry) : undefined}
       sx={{
         display: 'grid',
         gridTemplateColumns: { xs: '1fr', md: 'minmax(148px, 0.9fr) minmax(160px, 1.3fr) auto' },
@@ -319,9 +303,6 @@ function QueueCard({ entry, position = 0, machines, actions, canOperate, canRun,
         border: `1px solid ${color}`,
         borderLeft: `4px solid ${color}`,
         bgcolor: hexToRgba(color, 0.14),
-        cursor: boarding ? 'pointer' : 'default',
-        '& .lq-hover-edit': { opacity: 0 },
-        '&:hover .lq-hover-edit, &:focus-within .lq-hover-edit': { opacity: 1 },
       }}
     >
       <Stack spacing={0.5} alignItems="flex-start">
@@ -342,19 +323,30 @@ function QueueCard({ entry, position = 0, machines, actions, canOperate, canRun,
         )}
       </Stack>
       <Stack direction="row" spacing={0.75} justifyContent="flex-end" alignItems="center" useFlexGap flexWrap="wrap">
+        {boarding ? (
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={() => onOpenBays(entry)}
+            data-testid={`lq-machines-${entry.entryId}`}
+            sx={{ minHeight: 44 }}
+          >
+            Machines
+          </Button>
+        ) : null}
         {actions.filter((action) => {
           if (boarding) return action.id !== 'call-group' && action.id !== 'edit-group'
           if (action.id === 'call-group') return front || canCall
           return true
         }).map((action) => {
           const outlinedCall = action.id === 'call-group' && !front
-          const hoverOnly = action.secondary && !front && !canCall
           const allowed = action.id === 'dispatch-group' ? canRun : canOperate
           const locked = !allowed || action.disabled || busy === `${action.id}-${entry.entryId}` || (paused && action.id !== 'edit-group' && action.id !== 'skip')
           return (
             <QueueActionButton
               key={action.id}
-              action={{ ...action, hoverOnly, variant: outlinedCall ? 'outlined' : action.variant }}
+              action={{ ...action, variant: outlinedCall ? 'outlined' : action.variant }}
               locked={locked}
               entry={entry}
               onAction={onAction}
@@ -367,7 +359,7 @@ function QueueCard({ entry, position = 0, machines, actions, canOperate, canRun,
 }
 
 function QueueZones({ waitlist, machines, readyCount, canOperate, canRun, busy, paused, onAction, onOpenBays }) {
-  const readyIds = machines.filter((machine) => machine.dispatchState === 'ready').map((machine) => machine.instanceId)
+  const readyIds = machines.filter(canTakeParty).map((machine) => machine.instanceId)
   const boarding = waitlist.filter((entry) => isBoardingEntry(entry))
   const waiting = waitlist.filter((entry) => !isBoardingEntry(entry))
   return (
@@ -446,8 +438,9 @@ export default function LiveQueuePage() {
   const canRun = caps.runsMachines
   const readsTitles = caps.venueAdmin
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [note, setNote] = useState('')
+  // A failed refresh clears itself. What an action did stays until staff have read it.
+  const [loadError, setLoadError] = useState('')
+  const [note, setNote] = useState(null)
   const [queue, setQueue] = useState(null)
   const [busy, setBusy] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
@@ -465,7 +458,7 @@ export default function LiveQueuePage() {
   const [mediaImage, setMediaImage] = useState('')
   const [viewId, setViewId] = useState('')
   const [live, setLive] = useState(null)
-  const [bayEntry, setBayEntry] = useState(null)
+  const [bayId, setBayId] = useState('')
 
   const load = useCallback(async () => {
     if (!venueId) {
@@ -474,16 +467,18 @@ export default function LiveQueuePage() {
       return
     }
     setLoading(true)
-    setError('')
     const res = await getDispatchQueue(venueId)
     setLoading(false)
     if (res.error) {
-      setError(res.error?.message || res.error?.error || 'Could not load the Live Queue')
+      setLoadError(`Live Queue could not be refreshed. ${res.error}`)
       return
     }
+    setLoadError('')
     setQueue(res.data?.queue || null)
     setUpdatedAt(Date.now())
   }, [venueId])
+
+  const commands = useMachineCommands(venueId, () => setReloadKey((k) => k + 1))
 
   useEffect(() => {
     load()
@@ -500,7 +495,7 @@ export default function LiveQueuePage() {
   }, [venueId])
 
   useEffect(() => {
-    const mediaId = queue?.rideMediaId || venue?.rideMediaId
+    const mediaId = queue?.rideMediaId || venue?.lockedMediaId
     if (!mediaId) {
       setMediaName('')
       setMediaImage('')
@@ -543,11 +538,12 @@ export default function LiveQueuePage() {
   async function run(actionId, fn) {
     if (!canRun) return
     setBusy(actionId)
-    setNote('')
+    setNote(null)
     const res = await fn()
     setBusy('')
     if (res.error) {
-      setError(res.error?.message || res.error?.error || 'Action failed')
+      setNote({ severity: 'error', text: res.error })
+      setReloadKey((k) => k + 1)
       return
     }
     if (res.data?.queue) {
@@ -556,7 +552,7 @@ export default function LiveQueuePage() {
     } else {
       setReloadKey((k) => k + 1)
     }
-    setNote(res.data?.message || 'Updated')
+    setNote({ severity: 'success', text: res.data?.message || 'Updated' })
   }
 
   const machines = useMemo(
@@ -564,12 +560,14 @@ export default function LiveQueuePage() {
     [queue?.machines],
   )
   const waitlist = queue?.waitlist || []
+  // Read from the queue each time, so a dropped or moved rider leaves the sheet.
+  const bayEntry = waitlist.find((entry) => entry.entryId === bayId && isBoardingEntry(entry)) || null
   const counts = useMemo(() => machineCounts(machines), [machines])
   const readyCount = queue?.readyMachines ?? counts.ready
-  const cycleMinutes = queue?.rideMediaMinutes ?? queue?.cycleLengthMinutes ?? venue?.cycleLengthMinutes ?? 8
+  const cycleSeconds = queue?.targetCycleSeconds ?? 240
+  const turnoverGoal = queue?.targetTurnoverSeconds ?? 60
   const turnoverOver = Number.isFinite(Number(queue?.avgTurnoverSeconds))
-    && Number.isFinite(Number(queue?.turnoverTargetSeconds))
-    && Number(queue.avgTurnoverSeconds) > Number(queue.turnoverTargetSeconds)
+    && Number(queue.avgTurnoverSeconds) > turnoverGoal
 
   const viewing = machines.find((machine) => machine.instanceId === viewId) || null
 
@@ -585,6 +583,7 @@ export default function LiveQueuePage() {
         dispatchQueue={queue}
         onOpenInstance={setViewId}
         onDispatchChanged={() => setReloadKey((k) => k + 1)}
+        commands={commands}
       />
     )
   }
@@ -612,7 +611,7 @@ export default function LiveQueuePage() {
       return
     }
     if (actionId === 'reassign') {
-      const ready = machines.find((machine) => machine.dispatchState === 'ready')
+      const ready = machines.find(canTakeParty)
       await run(`reassign-${entry.entryId}`, () => reassignPartyBay(venueId, entry.entryId, {
         fromInstanceId: entry.bayInstanceId,
         toInstanceId: ready?.instanceId,
@@ -620,23 +619,11 @@ export default function LiveQueuePage() {
       return
     }
     if (actionId === 'dispatch-group') {
-      await run(`dispatch-${entry.entryId}`, async () => {
-        const ids = new Set(entry.assignedInstanceIds || [])
-        const targets = machines.filter(
-          (m) => ids.has(m.instanceId) || m.assignedEntryId === entry.entryId || m.groupDispatchId === entry.groupDispatchId,
-        )
-        const list = targets.filter((m) => m.dispatchState === 'loading')
-        if (!list.length) return { error: { message: 'No boarding machines are assigned to this party' } }
-        for (const machine of list) {
-          const started = await dispatchMachine(venueId, machine.instanceId, {
-            barrierInflated: true,
-            areaClear: true,
-            prerequisitesOk: true,
-          })
-          if (started.error) return started
-        }
-        return getDispatchQueue(venueId)
-      })
+      await run(`dispatch-${entry.entryId}`, () => dispatchParty(venueId, entry.entryId, {
+        barrierInflated: true,
+        areaClear: true,
+        prerequisitesOk: true,
+      }))
     }
   }
 
@@ -648,8 +635,11 @@ export default function LiveQueuePage() {
         open={(loading && !queue) || (Boolean(busy) && busy !== 'pause')}
         message={queueOverlayMessage(busy && busy !== 'pause' ? busy : '')}
       />
-      {error ? <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert> : null}
-      {note ? <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNote('')}>{note}</Alert> : null}
+      <Stack spacing={1} sx={{ mb: loadError || note || commands.notes.length ? 2 : 0 }}>
+        {loadError ? <Alert severity="error" data-testid="live-queue-load-error">{loadError}</Alert> : null}
+        {note ? <Alert severity={note.severity} data-testid="live-queue-note" onClose={() => setNote(null)}>{note.text}</Alert> : null}
+        <MachineNotes notes={commands.notes} onClose={commands.clear} testId="live-queue-command-note" />
+      </Stack>
 
       <Stack
         direction={{ xs: 'column', md: 'row' }}
@@ -666,7 +656,7 @@ export default function LiveQueuePage() {
             startIcon={<AddIcon />}
             disabled={!canOperate || !venueId || busy === 'add' || queue?.paused}
             onClick={() => setPartyOpen(true)}
-            sx={{ bgcolor: '#14b8a6', '&:hover': { bgcolor: '#0f766e' } }}
+            sx={{ minHeight: 44, bgcolor: '#14b8a6', '&:hover': { bgcolor: '#0f766e' } }}
           >
             Add Party
           </Button>
@@ -700,6 +690,7 @@ export default function LiveQueuePage() {
               startIcon={<StopIcon />}
               disabled={!venueId || busy === 'stop-all'}
               onClick={() => setStopAllConfirmOpen(true)}
+              sx={{ minHeight: 44 }}
               data-testid="live-queue-stop-all"
             >
               Stop All Machines
@@ -723,7 +714,7 @@ export default function LiveQueuePage() {
               label="Active Ride Media"
               image={mediaImage || queue?.rideMediaImage || ''}
               value={mediaName || queue?.rideMediaName || queue?.rideMediaId || '—'}
-              subtitle={`Target Cycle: ${formatMmSs((cycleMinutes || 8) * 60)} · Load/Unload: ${formatTurnoverSeconds(queue?.turnoverTargetSeconds ?? 120)}`}
+              subtitle={`Ride: ${formatMmSs(cycleSeconds)} · Between rides: ${formatTurnoverSeconds(turnoverGoal)}`}
             />
             <MetricCard
               testId="lq-stat-ready"
@@ -736,12 +727,12 @@ export default function LiveQueuePage() {
               label="Avg Turnover"
               alert={turnoverOver}
               value={formatTurnoverSeconds(queue?.avgTurnoverSeconds)}
-              subtitle={`Target: ${formatTurnoverSeconds(queue?.turnoverTargetSeconds ?? 120)} (Configurable)`}
+              subtitle={`Goal: ${formatTurnoverSeconds(turnoverGoal)}`}
             />
           </Stack>
 
           <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1, letterSpacing: 0.2 }}>
-            Fleet Dispatch Strip ({machines.length} Machines)
+            Fleet Status ({machines.length} Machines)
           </Typography>
           <Box
             data-testid="live-queue-fleet"
@@ -761,7 +752,7 @@ export default function LiveQueuePage() {
               <FleetTile
                 key={machine.instanceId}
                 machine={machine}
-                cycleLengthMinutes={cycleMinutes}
+                cycleSeconds={machine.targetCycleSeconds ?? cycleSeconds}
                 onView={(item) => setViewId(item.instanceId)}
               />
             ))}
@@ -779,7 +770,7 @@ export default function LiveQueuePage() {
             busy={busy}
             paused={Boolean(queue?.paused)}
             onAction={onRowAction}
-            onOpenBays={setBayEntry}
+            onOpenBays={(entry) => setBayId(entry.entryId)}
           />
         </>
       )}
@@ -788,12 +779,13 @@ export default function LiveQueuePage() {
         <RideControlsDialog
           machine={viewing}
           venueId={venueId}
+          commands={commands}
           onClose={() => setViewId('')}
           onChanged={() => setReloadKey((k) => k + 1)}
         />
       )}
 
-      <Drawer anchor="right" open={Boolean(bayEntry)} onClose={() => setBayEntry(null)}>
+      <Drawer anchor="right" open={Boolean(bayEntry)} onClose={() => setBayId('')}>
         <Box sx={{ width: { xs: 320, sm: 400 }, p: 2.5 }} data-testid="live-queue-bay-sheet">
           <Typography variant="h6" sx={{ fontWeight: 700 }}>
             {bayEntry ? groupTag(bayEntry).label : 'Machines'}
@@ -807,18 +799,20 @@ export default function LiveQueuePage() {
               : (bayEntry?.assignedInstanceId ? [bayEntry.assignedInstanceId] : [])
             ).map((instanceId) => {
               const machine = machines.find((item) => item.instanceId === instanceId)
-              const failed = machine?.gate?.sensedOk === false
+              const failed = ['stopped', 'offline', 'failed'].includes(gateStatusOf(machine || { linkUp: false }))
               return (
                 <Box key={instanceId} sx={{ p: 1.25, borderRadius: 1, border: '1px solid', borderColor: 'divider' }}>
                   <Typography sx={{ fontWeight: 700 }}>{machineDisplayName(machine || { displayName: instanceId })}</Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                    {failed ? 'Gate check failed' : 'Gate OK'}
+                    {gateWords(machine || { linkUp: false })}
                   </Typography>
+                  {machine?.startError ? <Alert severity="error" sx={{ mb: 1 }}>{`The ride did not start: ${machine.startError}`}</Alert> : null}
                   {failed && canOperate ? (
                     <Stack direction="row" spacing={1}>
                       <Button
                         size="small"
                         variant="outlined"
+                        sx={{ minHeight: 44 }}
                         onClick={() => onRowAction({ ...bayEntry, bayInstanceId: instanceId }, 'drop-rider')}
                       >
                         Drop rider
@@ -826,7 +820,8 @@ export default function LiveQueuePage() {
                       <Button
                         size="small"
                         variant="outlined"
-                        disabled={!machines.some((item) => item.dispatchState === 'ready')}
+                        sx={{ minHeight: 44 }}
+                        disabled={!machines.some(canTakeParty)}
                         onClick={() => onRowAction({ ...bayEntry, bayInstanceId: instanceId }, 'reassign')}
                       >
                         Reassign machine
@@ -879,7 +874,7 @@ export default function LiveQueuePage() {
                 Leave none selected to auto-assign. Or pick exactly {Math.max(1, Number(editSize) || 1)} ready machines.
               </Typography>
               <Stack>
-                {machines.filter((machine) => machine.dispatchState === 'ready').map((machine) => {
+                {machines.filter(canTakeParty).map((machine) => {
                   const checked = editPins.includes(machine.instanceId)
                   const sizeCap = Math.max(1, Number(editSize) || 1)
                   return (
@@ -903,7 +898,7 @@ export default function LiveQueuePage() {
                     />
                   )
                 })}
-                {!machines.some((machine) => machine.dispatchState === 'ready') ? (
+                {!machines.some(canTakeParty) ? (
                   <Typography variant="body2" color="text.secondary">No ready machines to pin.</Typography>
                 ) : null}
               </Stack>
@@ -915,7 +910,7 @@ export default function LiveQueuePage() {
                 if (!editEntry) return
                 const size = Math.max(1, Math.min(queue?.maxAdhocGroupSize || 6, Number(editSize) || 1))
                 if (editPins.length && editPins.length !== size) {
-                  setError('Pin one machine per rider, or leave assignment automatic')
+                  setNote({ severity: 'error', text: 'Pin one machine per rider, or leave assignment automatic' })
                   return
                 }
                 const entryId = editEntry.entryId
@@ -997,7 +992,8 @@ export default function LiveQueuePage() {
         onCancel={() => setStopAllConfirmOpen(false)}
         onConfirm={() => {
           setStopAllConfirmOpen(false)
-          run('stop-all', () => stopAllDispatchMachines(venueId))
+          setBusy('stop-all')
+          commands.stopAll().then(() => setBusy(''))
         }}
       />
     </PageScaffold>

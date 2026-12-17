@@ -1,6 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  canTakeParty,
+  gateStatusOf,
+  machineTileStyle,
   canOneTapDispatch,
   fleetTileStyle,
   formatCycleClock,
@@ -31,8 +34,8 @@ import {
 test('live queue helpers format wait, turnover, and fleet tiles', () => {
   assert.equal(formatWait(16), '16 min')
   assert.equal(formatTurnoverSeconds(45), '45s')
-  assert.equal(formatCycleClock(228, 8), '4:12 / 8:00')
-  assert.equal(fleetTileStyle('ready').detail, 'Gate OK')
+  assert.equal(formatCycleClock(228, 480), '4:12 / 8:00')
+  assert.equal(fleetTileStyle('ready').detail, 'Ready')
   assert.equal(fleetTileStyle('ready').bg, '#161B22')
   assert.equal(fleetTileStyle('ready').border, '#263042')
   assert.equal(fleetTileStyle('ready').pillColor, '#6ee7b7')
@@ -58,7 +61,7 @@ test('live queue helpers map waitlist and group actions', () => {
   assert.equal(short.find((action) => action.id === 'dispatch-group')?.label, 'Dispatch Orange Group (4)')
   assert.equal(short.find((action) => action.id === 'dispatch-group')?.disabled, true)
   const fits = queueRowActions({ partySize: 2 }, 3)
-  assert.equal(fits.some((action) => action.id === 'edit-group'), true)
+  assert.equal(fits.find((action) => action.id === 'edit-group').variant, 'outlined')
   assert.equal(fits.find((action) => action.id === 'call-group')?.label, 'Call Group (2)')
   const blocked = queueRowActions({ partySize: 4 }, 3)
   assert.equal(blocked.some((action) => action.id === 'edit-group'), true)
@@ -67,16 +70,17 @@ test('live queue helpers map waitlist and group actions', () => {
   assert.equal(blocked.find((action) => action.id === 'edit-group')?.secondary, true)
   assert.equal(waitlistAction({ partySize: 2 }, 3).kind, 'call-group')
   assert.equal(bayLabel({ displayName: 'Sim Machine 2' }), 'Machine 02')
-  assert.equal(fleetHero({ dispatchState: 'ready' }, 8).primary, 'Gate OK')
-  assert.equal(fleetHero({ dispatchState: 'ready' }, 8).progress, null)
-  assert.equal(fleetHero({ dispatchState: 'in_cycle', cycleSecondsLeft: 375 }, 8).primary, '6:15')
+  assert.equal(fleetHero({ dispatchState: 'ready' }, 480).primary, 'Gate checked at start')
+  assert.equal(fleetHero({ dispatchState: 'ready', gate: { status: 'ok' } }, 480).primary, 'Gate OK')
+  assert.equal(fleetHero({ dispatchState: 'ready' }, 480).progress, null)
+  assert.equal(fleetHero({ dispatchState: 'in_cycle', cycleSecondsLeft: 375 }, 480).primary, '6:15')
   assert.equal(partyActionLabel({ partySize: 3, colorName: 'Gold' }, 'Call'), 'Call Gold Group (3)')
   assert.equal(waitingPositionLabel({ estimatedWaitMinutes: 6 }, 3), '#3 in line · ~6 min')
   assert.equal(waitingPositionLabel({ estimatedWaitMinutes: 1 }, 1, true), '#1 in line · Ready to call')
-  assert.equal(boardingClockLabel({ boardingSecondsLeft: 42, partySize: 4, gateOkCount: 4 }).clock, '0:42s left')
-  assert.equal(boardingClockLabel({ boardingSecondsLeft: -15, partySize: 4, gateOkCount: 0 }).clock, 'Boarding overdue · +0:15s')
+  assert.equal(boardingClockLabel({ boardingSecondsLeft: 42, partySize: 4, gateOkCount: 4 }).clock, '0:42 left')
+  assert.equal(boardingClockLabel({ boardingSecondsLeft: -15, partySize: 4, gateOkCount: 0 }).clock, 'Boarding overdue · +0:15')
   assert.equal(bayLabel({ displayName: 'Sim Machine 2 - Pro' }), 'Machine 02')
-  assert.equal(boardingClockLabel({ boardingSecondsLeft: 42, partySize: 4, gateOkCount: 4 }).gates, '4/4 Gate OK')
+  assert.equal(boardingClockLabel({ boardingSecondsLeft: 42, partySize: 4, gateOkCount: 4 }).gates, '4 of 4 ready to dispatch')
   assert.equal(assignedBayList(
     { assignedInstanceIds: ['a', 'b'] },
     [{ instanceId: 'a', displayName: 'Sim Machine 4' }, { instanceId: 'b', displayName: 'Sim Machine 7' }],
@@ -118,6 +122,9 @@ test('live queue helpers map waitlist and group actions', () => {
     'Rider Boundary Clear',
   ])
   assert.equal(idle.every((row) => row.ok), true)
+  // Nothing reported is not a pass.
+  assert.deepEqual(idleGateChecklist({}, {}).map((row) => row.ok), [null, null, null, null])
+  assert.equal(idleGateChecklist({}, { linkUp: true, treadmillState: 'SAFETY_STOP' })[1].ok, false)
   assert.equal(showSafetyGate(loading), true)
   assert.equal(showSafetyGate({ dispatchState: 'in_cycle' }), false)
   const rows = safetyGateRows(loading, { trackingConfidence: 0.2, trackingFresh: true, lowConfidenceThreshold: 0.33 })
@@ -129,5 +136,27 @@ test('live queue helpers map waitlist and group actions', () => {
     { dispatchState: 'in_cycle' },
     { dispatchState: 'unloading' },
     { dispatchState: 'closed' },
-  ]), { ready: 1, in_cycle: 1, unloading: 1, closed: 1, loading: 0 })
+  ]), { ready: 1, in_cycle: 1, unloading: 1, closed: 1, loading: 0, unavailable: 0 })
+})
+
+test('SVC-045: a stopped or disconnected machine is never ready', () => {
+  const stopped = { instanceId: 'a', dispatchState: 'ready', safetyLatched: true, linkUp: true }
+  const offline = { instanceId: 'b', dispatchState: 'ready', linkUp: false }
+  const ready = { instanceId: 'c', dispatchState: 'ready', linkUp: true, available: true, gate: { status: 'unknown' } }
+  assert.deepEqual([stopped, offline, ready].map(gateStatusOf), ['stopped', 'offline', 'unknown'])
+  assert.deepEqual([stopped, offline, ready].map(canTakeParty), [false, false, true])
+  assert.equal(machineTileStyle(stopped).label, 'Safety Stop')
+  assert.equal(machineTileStyle(offline).label, 'Not Connected')
+  const counts = machineCounts([stopped, offline, ready])
+  assert.equal(counts.ready, 1)
+  assert.match(readySubtitle(counts), /2 stopped or not connected/)
+  assert.match(fleetHero({ ...offline, dispatchState: 'in_cycle' }, 240).primary, /Go to the machine/)
+})
+
+test('SVC-045: a ride says when the machine has not started it', () => {
+  const machine = { dispatchState: 'in_cycle', linkUp: true, cycleSecondsLeft: 60 }
+  assert.match(fleetHero({ ...machine, startStatus: 'waiting' }, 240).caption, /waiting for the machine to start/)
+  assert.match(fleetHero({ ...machine, startStatus: 'no_answer' }, 240).primary, /has not answered/)
+  assert.equal(fleetHero({ ...machine, startStatus: 'started' }, 240).caption, 'remaining')
+  assert.equal(fleetHero({ dispatchState: 'loading', linkUp: true, startError: 'Deck not clear' }, 240).primary, 'Did not start: Deck not clear')
 })

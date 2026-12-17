@@ -20,10 +20,7 @@ test('an ineligible Player is refused before the device session starts', async (
     if (request.method() === 'POST' && request.url().includes('/session/start')) starts += 1;
   });
   await mockConsoleApis(page, fixture);
-  // The default mock machine is the lab simulator, which plays test media and has no rider to check.
-  await page.route('**/config', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: JSON.stringify({ composed: true, profile: 'arena' }),
-  }));
+  // The mock machine is the lab simulator, which checks the Player like any other machine.
   await signInAsVenueAdmin(page);
   await openMenuItem(page, 'venue', 'menu-users');
   await page.getByTestId('start-session-user-short').click();

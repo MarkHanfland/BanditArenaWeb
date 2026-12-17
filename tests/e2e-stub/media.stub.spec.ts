@@ -13,10 +13,27 @@ async function openMedia(page) {
   await forwardCloud(page);
   await signInAsVenueAdmin(page);
   await openMenuItem(page, 'venue', 'menu-media');
-  await expect(page.getByRole('heading', { name: 'Media', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Experience Library', exact: true })).toBeVisible();
 }
 
-const titleCard = (page, name: string) => page.locator('.MuiCard-root').filter({ has: page.getByText(name, { exact: true }) });
+async function openCatalog(page) {
+  await forwardCloud(page);
+  await signInAsCloudAdmin(page);
+  await openMenuItem(page, 'organization', 'menu-media-catalog');
+  await expect(page.getByRole('heading', { name: 'Media Catalog', exact: true })).toBeVisible();
+}
+
+const card = (page, mediaId: string) => page.getByTestId(`experience-card-${mediaId}`);
+
+/** A title this customer owns, offered at the venue. */
+async function ownTitle(name: string) {
+  const made = await staffCall('/media', { name, visibility: 'private', ageRating: 8, intensity: 2, capabilities: ['full_body'] }, 'POST');
+  expect(made.status, JSON.stringify(made.body)).toBeLessThan(300);
+  const { mediaId } = made.body.media;
+  const placed = await staffCall(`/venues/${DATA.chicago}/media-library/${mediaId}`, { enabled: true, enabledDeviceIds: [DATA.full], sessionLengths: [30] }, 'PUT');
+  expect(placed.status, JSON.stringify(placed.body)).toBeLessThan(300);
+  return mediaId as string;
+}
 
 /** What the Player is offered for the full treadmill, by title id. */
 async function offered() {
@@ -26,69 +43,67 @@ async function offered() {
   return Object.fromEntries(res.body.titles.map((t) => [t.mediaId, t]));
 }
 
-test('the catalog lists this tenant\'s titles and marks the unpublished one', async ({ page }) => {
+test('the venue library lists this tenant\'s titles and no other tenant\'s', async ({ page }) => {
   await openMedia(page);
-  await expect(titleCard(page, 'Trail')).toBeVisible();
-  await expect(titleCard(page, 'Steep')).toBeVisible();
-  await expect(titleCard(page, 'Unpublished')).toContainText('Unpublished');
-  await expect(titleCard(page, 'Trail')).not.toContainText('Unpublished');
-  // Another tenant's title is never listed.
+  await expect(card(page, DATA.trail)).toContainText('Trail');
+  await expect(page.getByTestId('experience-library-filters')).toContainText('All Titles');
   await expect(page.getByText('Tenant B Only')).toHaveCount(0);
 });
 
+test('hiding a title takes it away from Players, and showing it gives it back', async ({ page }) => {
+  expect((await offered())[DATA.trail]?.selectable).toBe(true);
+  await openMedia(page);
+  await page.getByTestId(`menu-enabled-${DATA.trail}`).click();
+  await expect(card(page, DATA.trail)).toContainText('Hidden');
+  await expect.poll(async () => (await offered())[DATA.trail]?.selectable ?? false).toBe(false);
+  await page.getByTestId(`menu-enabled-${DATA.trail}`).click();
+  await expect.poll(async () => (await offered())[DATA.trail]?.selectable ?? false).toBe(true);
+});
+
 test('a title created in the console is stored and appears in the catalog', async ({ page }) => {
-  await forwardCloud(page);
-  await signInAsCloudAdmin(page);
-  await openMenuItem(page, 'organization', 'menu-media-catalog');
-  await expect(page.getByRole('heading', { name: 'Media Catalog', exact: true })).toBeVisible();
+  await openCatalog(page);
   await page.getByTestId('create-media').click();
-  await page.getByLabel('Name').fill('Desert Dash');
-  await page.getByLabel('Description').fill('A trail through the dunes');
-  await page.getByRole('button', { name: 'Create' }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Desert Dash');
+  await page.getByRole('textbox', { name: 'Description' }).fill('A trail through the dunes');
+  await page.getByTestId('media-editor-save').click();
   await expect(page.getByText('Created Desert Dash')).toBeVisible();
-  await expect(titleCard(page, 'Desert Dash')).toBeVisible();
 
   const listed = await staffCall('/media');
   const created = listed.body.media.find((m) => m.name === 'Desert Dash');
   expect(created, 'the cloud stored the title').toBeTruthy();
-  expect(created.published).not.toBe(false);
+  await page.getByTestId('media-tab-licenses').click();
+  await expect(page.getByText('Desert Dash', { exact: true })).toBeVisible();
 });
 
-test('unpublishing a title takes it away from Players, and publishing gives it back', async ({ page }) => {
-  expect((await offered())[DATA.trail]?.selectable).toBe(true);
-
-  await openMedia(page);
-  await titleCard(page, 'Trail').getByRole('button', { name: 'Unpublish' }).click();
-  await expect(page.getByText('Unpublished Trail')).toBeVisible();
-  await expect(titleCard(page, 'Trail')).toContainText('Unpublished');
-  expect((await offered())[DATA.trail]?.selectable ?? false).toBe(false);
-
-  await titleCard(page, 'Trail').getByRole('button', { name: 'Publish', exact: true }).click();
-  await expect(page.getByText('Published Trail')).toBeVisible();
-  expect((await offered())[DATA.trail]?.selectable).toBe(true);
-});
-
-test('editing a title saves the new name and price', async ({ page }) => {
-  await forwardCloud(page);
-  await signInAsCloudAdmin(page);
-  await openMenuItem(page, 'organization', 'menu-media-catalog');
-  await expect(page.getByRole('heading', { name: 'Media Catalog', exact: true })).toBeVisible();
+test('editing a title saves the new name', async ({ page }) => {
+  await openCatalog(page);
+  await page.getByTestId('media-tab-licenses').click();
   await page.getByTestId(`edit-media-${DATA.trail}`).click();
-  await page.getByLabel('Name').fill('Trail Reborn');
-  await page.getByRole('button', { name: /^(Save|Update)$/ }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Trail Reborn');
+  await page.getByTestId('media-editor-save').click();
   await expect(page.getByText('Updated Trail Reborn')).toBeVisible();
   const listed = await staffCall('/media');
   expect(listed.body.media.find((m) => m.mediaId === DATA.trail)?.name).toBe('Trail Reborn');
 });
 
-test('deleting a title removes it from the catalog', async ({ page }) => {
-  await openMedia(page);
+test('a venue\'s own title is unpublished, published again, and deleted', async ({ page }) => {
+  const mediaId = await ownTitle('House Run');
+  await forwardCloud(page);
+  await signInAsCloudAdmin(page);
+  await openMenuItem(page, 'venue', 'menu-media');
+  await page.getByTestId(`unpublish-media-${mediaId}`).click();
+  await expect(page.getByText('Unpublished House Run')).toBeVisible();
+  expect((await offered())[mediaId]?.selectable ?? false).toBe(false);
+
+  await page.getByTestId(`publish-media-${mediaId}`).click();
+  await expect(page.getByText('Published House Run')).toBeVisible();
+  expect((await staffCall('/media')).body.media.find((m) => m.mediaId === mediaId)?.published).toBe(true);
+
+  await page.getByTestId(`unpublish-media-${mediaId}`).click();
   page.once('dialog', (dialog) => dialog.accept());
-  await titleCard(page, 'Steep').getByRole('button', { name: 'Delete' }).click();
-  await expect(page.getByText('Deleted Steep')).toBeVisible();
-  await expect(page.getByText('Steep', { exact: true })).toHaveCount(0);
-  const listed = await staffCall('/media');
-  expect(listed.body.media.some((m) => m.name === 'Steep')).toBe(false);
+  await page.getByTestId(`delete-media-${mediaId}`).click();
+  await expect(page.getByText('Deleted House Run')).toBeVisible();
+  expect((await staffCall('/media')).body.media.some((m) => m.mediaId === mediaId)).toBe(false);
 });
 
 test('the royalties tab opens on this tenant\'s data without an error', async ({ page }) => {

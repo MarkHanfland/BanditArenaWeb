@@ -49,7 +49,6 @@ test('theme park shows the group badge and leaves the session clock to the dashb
     profile: 'theme_park',
     active: true,
     cycleElapsedSec: 135,
-    cycleLengthMinutes: 4,
     partyLabel: 'GP-06 · Pink Group (Machine 2 of 3)',
     partyColor: '#ec407a',
   })

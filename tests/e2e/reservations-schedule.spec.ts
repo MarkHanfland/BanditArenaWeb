@@ -126,3 +126,45 @@ test('Check In waits for a well-formed pass code, and the day steps without the 
   await expect(date).toHaveValue(today);
   await expect(page.getByTestId('reservation-now-line')).toBeVisible();
 });
+
+test.describe('Starting a checked-in Player (FR-SW-UI-022)', () => {
+  const answered = async (page, commandAnswer: Record<string, unknown>) => {
+    const fixture = scheduleFixture() as any;
+    const inner = fixture.availability;
+    // Checked in, with no session running yet.
+    fixture.availability = (grid) => {
+      const day = inner(grid);
+      day.reservations = day.reservations.map((row) => (row.slotId === 'slot-playing'
+        ? { ...row, sessionStatus: undefined, endTime: new Date(Date.now() + HALF).toISOString() } : row));
+      return day;
+    };
+    fixture.commandAnswer = commandAnswer;
+    await mockConsoleApis(page, fixture);
+    await signInAs(page, 'frontDesk');
+    await page.getByTestId('menu-reservations').click();
+    await page.getByTestId('slot-instance-1-0').click();
+    await page.getByTestId('reservation-run').click();
+    return fixture;
+  };
+
+  test('the desk sees that the machine started', async ({ page }) => {
+    const fixture = await answered(page, { status: 'applied' });
+    await expect(page.getByTestId('reservations-message')).toContainText('Session started for Alex Runner on Tread 1');
+    expect(fixture.machineCommands.at(-1)).toMatchObject({ type: 'session-start', instanceId: 'instance-1' });
+  });
+
+  test('the desk sees why the machine refused', async ({ page }) => {
+    await answered(page, { status: 'refused', detail: 'Step onto the tread first' });
+    await expect(page.getByTestId('reservations-message')).toContainText('Tread 1 did not start: Step onto the tread first');
+  });
+});
+
+test('a venue run by another booking system links to it', async ({ page }) => {
+  const fixture = scheduleFixture() as any;
+  for (const venue of fixture.venues) Object.assign(venue, { schedulingMode: 'external', externalUrl: 'https://bookings.example.com/arena' });
+  await mockConsoleApis(page, fixture);
+  await signInAs(page, 'frontDesk');
+  await page.getByTestId('menu-reservations').click();
+  await expect(page.getByTestId('reservations-external')).toContainText('Another system makes the bookings');
+  await expect(page.getByRole('link', { name: 'Open booking system' })).toHaveAttribute('href', 'https://bookings.example.com/arena');
+});

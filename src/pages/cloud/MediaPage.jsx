@@ -57,6 +57,8 @@ import { cloudCapabilities } from '../../auth/rolePermissions'
 import { useAuth } from '../../auth/useAuth'
 import { usePlayerSession } from '../../session/PlayerSessionContext'
 import { useVenue } from '../../session/VenueContext'
+import { refusalText } from './settings/settingsErrors'
+import { rideLengthProblem, secondsAsClock } from './settings/venueSettingsForm'
 import ManageVenuesDialog, { venueCountLabel } from './ManageVenuesDialog'
 import { useConsoleChrome } from '../../session/ConsoleChrome'
 
@@ -122,7 +124,7 @@ const emptyDraft = {
   ageRating: '8+',
   intensityLevel: 'moderate',
   recommendedDurationMin: 30,
-  themeParkMinutes: '',
+  themeParkSeconds: '',
   packageSizeMb: '',
   minPlayers: 1,
   maxPlayers: 1,
@@ -339,6 +341,11 @@ function CoverArt({ item, image }) {
   )
 }
 
+function rideLengthHelp(title, seconds) {
+  const own = Number(title?.themeParkSeconds) || 240
+  return seconds ? `180 to 600 seconds. ${secondsAsClock(seconds)}.` : `180 to 600 seconds. Blank uses the title's own length, ${own} seconds.`
+}
+
 function supportsThemePark(item) {
   const profiles = item?.supportedProfiles
   if (Array.isArray(profiles)) return profiles.includes('theme_park')
@@ -416,6 +423,8 @@ export default function MediaPage({ mode = 'library' } = {}) {
   const { user } = useAuth()
   const caps = cloudCapabilities(user)
   const canOpenCatalog = caps.accountOwner
+  // FR-SW-SVC-038: an Operator reads the venue's menu. A Venue Administrator changes it.
+  const canManageMenu = catalogMode || caps.venueAdmin
   const catalogReadOnly = Boolean(caps.billingAdmin && !caps.accountOwner)
   const lockOwnerOrg = Boolean(caps.accountOwner && !caps.cloudAdmin)
   const [callerOrgId, setCallerOrgId] = useState('')
@@ -444,7 +453,8 @@ export default function MediaPage({ mode = 'library' } = {}) {
   const [tab, setTab] = useState('catalog')
   const [machines, setMachines] = useState([])
   const [lockedMediaId, setLockedMediaId] = useState('')
-  const [themeParkMinutes, setThemeParkMinutes] = useState('')
+  // The venue's own ride length in seconds. Blank uses the title's.
+  const [rideSeconds, setRideSeconds] = useState('')
   const [featuredIds, setFeaturedIds] = useState([])
   const [openBays, setOpenBays] = useState({})
   const [bayRows, setBayRows] = useState({})
@@ -459,7 +469,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
   const loadCatalog = useCallback(async () => {
     setLoading(true)
     const [{ data, error: apiError }, libraryRes] = await Promise.all([
-      listMedia(),
+      canManageMenu ? listMedia() : Promise.resolve({ data: null, error: null }),
       venueId ? listVenueMediaLibrary(venueId) : Promise.resolve({ data: null, error: null }),
     ])
     if (apiError) {
@@ -470,9 +480,11 @@ export default function MediaPage({ mode = 'library' } = {}) {
     }
     if (!libraryRes.error) {
       setLibrary(libraryRes.data?.titles || [])
+    } else if (!canManageMenu) {
+      setError(libraryRes.error)
     }
     setLoading(false)
-  }, [venueId])
+  }, [canManageMenu, venueId])
 
   useEffect(() => {
     loadCatalog()
@@ -497,7 +509,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
       const venue = result.data?.venue || result.data || {}
       setMachines(Array.isArray(venue.machines) ? venue.machines : [])
       setLockedMediaId(venue.lockedMediaId || '')
-      setThemeParkMinutes(venue.themeParkMinutes ?? '')
+      setRideSeconds(venue.targetCycleSeconds ?? '')
       setFeaturedIds(Array.isArray(venue.featuredMediaIds) ? venue.featuredMediaIds : [])
       setPricingMode(venue.mediaLibraryPricingMode === 'per_title' ? 'per_title' : 'flat_slot')
     })
@@ -559,7 +571,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
       ageRating: item.ageRating || '8+',
       intensityLevel: item.intensityLevel || 'moderate',
       recommendedDurationMin: item.recommendedDurationMin ?? 30,
-      themeParkMinutes: profiles.includes('theme_park') ? (item.themeParkMinutes ?? '') : '',
+      themeParkSeconds: profiles.includes('theme_park') ? (item.themeParkSeconds ?? '') : '',
       packageSizeMb: item.packageSizeMb ?? '',
       sha256: item.sha256 || item.packageSha256 || '',
       sdkHeartbeat: item.sdkHeartbeat || null,
@@ -573,7 +585,10 @@ export default function MediaPage({ mode = 'library' } = {}) {
       capabilities: Array.isArray(item.capabilities) ? item.capabilities : [],
       testMedia: Boolean(item.testMedia),
       simulationMode: item.simulationMode || 'deterministic',
-      deterministicConfig: item.deterministicConfig || 'Default',
+      // Two scenes were removed from CameraSimulator; older titles may still name them.
+      deterministicConfig: ['Cut Scene', 'Falling Test'].includes(item.deterministicConfig)
+        ? 'Default'
+        : item.deterministicConfig || 'Default',
     })
     if (catalogMode) setTab('catalog')
     setEditorOpen(true)
@@ -599,8 +614,8 @@ export default function MediaPage({ mode = 'library' } = {}) {
     ageRating: draft.ageRating || '8+',
     intensityLevel: draft.intensityLevel || 'moderate',
     recommendedDurationMin: Number(draft.recommendedDurationMin) || null,
-    themeParkMinutes: (draft.supportedProfiles || []).includes('theme_park') && draft.themeParkMinutes !== ''
-      ? Number(draft.themeParkMinutes)
+    themeParkSeconds: (draft.supportedProfiles || []).includes('theme_park') && draft.themeParkSeconds !== ''
+      ? Number(draft.themeParkSeconds)
       : null,
     packageSizeMb: draft.packageSizeMb === '' ? null : Number(draft.packageSizeMb),
     supportedProfiles: draft.supportedProfiles || [],
@@ -803,7 +818,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
       return
     }
     setMessageSeverity('success')
-    setMessage(`Unpublished ${item.name}`)
+    setMessage(`Unpublished ${item.name}.${caps.cloudAdmin ? '' : ' A Cloud Administrator can publish it again.'}`)
     await loadCatalog()
     if (refreshSessionMedia) await refreshSessionMedia()
   }
@@ -845,15 +860,22 @@ export default function MediaPage({ mode = 'library' } = {}) {
     if (!mayWithdraw) return null
     if (isUnpublishedItem(item)) {
       return (
-        <Button
-          size="small"
-          color="error"
-          variant="outlined"
-          data-testid={`delete-media-${item.mediaId}`}
-          onClick={() => handleDelete(item)}
-        >
-          Delete
-        </Button>
+        <>
+          {caps.cloudAdmin ? (
+            <Button size="small" variant="outlined" data-testid={`publish-media-${item.mediaId}`} onClick={() => handlePublish(item)}>
+              Publish
+            </Button>
+          ) : null}
+          <Button
+            size="small"
+            color="error"
+            variant="outlined"
+            data-testid={`delete-media-${item.mediaId}`}
+            onClick={() => handleDelete(item)}
+          >
+            Delete
+          </Button>
+        </>
       )
     }
     return (
@@ -933,9 +955,9 @@ export default function MediaPage({ mode = 'library' } = {}) {
 
   const toggleMenuEnabled = async (item, enabled) => {
     if (!venueId || !item.mediaId || catalogReadOnly) return
-    if (!enabled && lockedMediaId && lockedMediaId === item.mediaId) {
+    if (!enabled && hasRide && lockedMediaId === item.mediaId) {
       setMessageSeverity('error')
-      setMessage('Choose another locked ride before hiding this title (TITLE_LOCKED_FOR_THEME_PARK)')
+      setMessage('This title is the ride here. Choose another ride before you turn it off.')
       return
     }
     const inLibrary = library.some((row) => row.mediaId === item.mediaId)
@@ -1003,25 +1025,23 @@ export default function MediaPage({ mode = 'library' } = {}) {
     )))
   }
 
-  const saveRideLock = async () => {
-    if (!venueId || !lockedMediaId) return
-    const title = experienceCards.find((item) => item.mediaId === lockedMediaId)
-    if (!title || title.enabled !== true || !supportsThemePark(title)) {
+  // A whole Theme Park venue, or a Booking or Training venue with a machine that runs as a ride.
+  const hasRide = policyProfile === 'theme_park' || machines.some((machine) => machine.policyProfile === 'theme_park')
+
+  const saveRide = async (mediaId, seconds = rideSeconds) => {
+    if (!venueId || !mediaId) return
+    const title = experienceCards.find((item) => item.mediaId === mediaId)
+    const result = rideLengthProblem(seconds)
+      ? { error: rideLengthProblem(seconds) }
+      : await patchVenue(venueId, { lockedMediaId: mediaId, targetCycleSeconds: seconds === '' ? null : Number(seconds) }, { quiet: true })
+    if (result.error) {
       setMessageSeverity('error')
-      setMessage('The locked ride must be enabled and include theme_park')
+      setMessage(refusalText(result))
       return
     }
-    const { error: apiError } = await patchVenue(venueId, {
-      lockedMediaId,
-      themeParkMinutes: themeParkMinutes === '' ? null : Number(themeParkMinutes),
-    })
-    if (apiError) {
-      setMessageSeverity('error')
-      setMessage(apiError)
-      return
-    }
+    setLockedMediaId(mediaId)
     setMessageSeverity('success')
-    setMessage('Theme-park ride lock saved')
+    setMessage(`${title?.name || 'The title'} is the ride at this venue.`)
   }
 
   const toggleFeatured = async (item) => {
@@ -1053,9 +1073,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
       pinnedToDevices: item.pinnedToDevices === true,
       featured: featuredIds.includes(item.mediaId),
       lockRide: lockedMediaId === item.mediaId,
-      themeParkMinutes: lockedMediaId === item.mediaId
-        ? (themeParkMinutes || item.themeParkMinutes || '')
-        : (item.themeParkMinutes || ''),
+      rideSeconds: lockedMediaId === item.mediaId ? rideSeconds : '',
     })
   }
 
@@ -1104,20 +1122,21 @@ export default function MediaPage({ mode = 'library' } = {}) {
         setFeaturedIds(featured.data?.featuredMediaIds || nextFeatured)
       }
     }
-    if (policyProfile === 'theme_park') {
-      const minutes = venueDraft.themeParkMinutes === '' ? null : Number(venueDraft.themeParkMinutes)
-      const ride = await patchVenue(venueId, venueDraft.lockRide
-        ? { lockedMediaId: mediaId, themeParkMinutes: minutes }
-        : (lockedMediaId === mediaId ? { lockedMediaId: '', themeParkMinutes: minutes } : { themeParkMinutes: minutes }))
+    const wasRide = lockedMediaId === mediaId
+    if (hasRide && (venueDraft.lockRide || wasRide)) {
+      const seconds = venueDraft.lockRide ? venueDraft.rideSeconds : ''
+      const ride = rideLengthProblem(seconds) ? { error: rideLengthProblem(seconds) } : await patchVenue(venueId, {
+        lockedMediaId: venueDraft.lockRide ? mediaId : '',
+        targetCycleSeconds: seconds === '' ? null : Number(seconds),
+      }, { quiet: true })
       if (ride.error) {
         setVenueSaving(false)
         setMessageSeverity('error')
-        setMessage(ride.error)
+        setMessage(refusalText(ride))
         return
       }
-      if (venueDraft.lockRide) setLockedMediaId(mediaId)
-      else if (lockedMediaId === mediaId) setLockedMediaId('')
-      setThemeParkMinutes(venueDraft.themeParkMinutes)
+      setLockedMediaId(venueDraft.lockRide ? mediaId : '')
+      setRideSeconds(seconds)
     }
     setLibrary((current) => {
       const rest = current.filter((row) => row.mediaId !== mediaId)
@@ -1193,7 +1212,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
         ? ''
         : (catalogMode
           ? 'Upload proprietary titles for this customer, and manage which Bandit titles it licenses.'
-          : 'Choose which licensed titles are active at this venue, and check whether each machine has the package.')}
+          : !canManageMenu ? 'The titles at this venue, and whether each machine has them.' : 'Choose which licensed titles are active at this venue, and check whether each machine has the package.')}
       onBack={detailOpen ? () => { if (!saving) setEditorOpen(false) } : null}
       backLabel="Back to Media Catalog"
       backTestId="media-editor-back"
@@ -1204,7 +1223,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
             type="submit"
             form="media-editor-form"
             variant="contained"
-            disabled={saving || !draft.name.trim() || banditCatalogLocked}
+            disabled={saving || !draft.name.trim() || banditCatalogLocked || Boolean(rideLengthProblem(draft.themeParkSeconds))}
             data-testid="media-editor-save"
           >
             {saving ? 'Saving…' : editingId ? 'Save Changes' : 'Create'}
@@ -1247,7 +1266,10 @@ export default function MediaPage({ mode = 'library' } = {}) {
               Manage licenses & custom uploads in Admin Center Media Catalog →
             </Button>
           ) : null}
-          {!catalogMode ? (
+          {!canManageMenu ? (
+            <Typography color="text.secondary" data-testid="library-read-only">A Venue Administrator changes these titles and prices.</Typography>
+          ) : null}
+          {!catalogMode && canManageMenu ? (
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
               <Button
                 variant="contained"
@@ -1262,39 +1284,40 @@ export default function MediaPage({ mode = 'library' } = {}) {
               </Typography>
             </Stack>
           ) : null}
-          {!catalogMode && policyProfile === 'theme_park' ? (
+          {!catalogMode && hasRide && canManageMenu ? (
             <Stack
               spacing={1.5}
               data-testid="theme-park-lock"
               sx={{ p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}
             >
-              <Typography variant="subtitle1">Theme-park ride lock</Typography>
+              <Typography variant="subtitle1">Ride at this venue</Typography>
               <Typography variant="body2" color="text.secondary">
-                Defaults to Alpine Trail Run. The title must be enabled and list theme_park.
+                Every ride machine runs this title. Only an enabled title made for Theme Park can be chosen.
               </Typography>
               <TextField
                 select
-                label="Locked ride"
+                label="Ride"
                 size="small"
                 value={lockedMediaId}
                 onChange={(e) => setLockedMediaId(e.target.value)}
                 inputProps={{ 'data-testid': 'theme-park-locked-title' }}
               >
                 <MenuItem value="">Select a ride</MenuItem>
-                {experienceCards.filter((item) => item.enabled === true && supportsThemePark(item)).map((item) => (
+                {experienceCards.filter((item) => item.mediaId === lockedMediaId || (item.enabled === true && supportsThemePark(item))).map((item) => (
                   <MenuItem key={item.mediaId} value={item.mediaId}>{item.name}</MenuItem>
                 ))}
               </TextField>
               <TextField
-                label="Theme park minutes"
-                type="number"
+                label="Ride length (seconds)"
                 size="small"
-                value={themeParkMinutes}
-                onChange={(e) => setThemeParkMinutes(e.target.value)}
-                inputProps={{ min: 1, max: 30, 'data-testid': 'theme-park-minutes' }}
+                value={rideSeconds}
+                onChange={(e) => setRideSeconds(e.target.value.trim())}
+                error={Boolean(rideLengthProblem(rideSeconds))}
+                helperText={rideLengthProblem(rideSeconds) || rideLengthHelp(experienceCards.find((item) => item.mediaId === lockedMediaId), rideSeconds)}
+                inputProps={{ inputMode: 'numeric', 'data-testid': 'theme-park-seconds' }}
               />
-              <Button variant="outlined" onClick={saveRideLock} data-testid="save-theme-park-lock">
-                Save ride lock
+              <Button variant="outlined" disabled={!lockedMediaId} onClick={() => saveRide(lockedMediaId)} data-testid="save-theme-park-lock">
+                Save ride
               </Button>
             </Stack>
           ) : null}
@@ -1330,7 +1353,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
           <Grid container spacing={catalogMode ? 0 : { xs: 1.5, md: 2 }} sx={catalogMode ? { display: 'contents' } : undefined}>
             {(catalogMode ? experienceCards.filter((item) => item.proprietary || item.ownerOrgId || item.visibility === 'private') : filteredCards).map((item) => {
               const image = bannerForItem(item)
-              const selected = policyProfile === 'theme_park' && item.mediaId === selectedMediaId
+              const selected = hasRide && item.mediaId === lockedMediaId
               const sizeLabel = formatPackageSize(item.packageSizeMb)
               const duration = item.recommendedDurationMin
                 ? `${item.recommendedDurationMin}m`
@@ -1453,7 +1476,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
                               size="small"
                               checked={item.enabled === true}
                               onChange={(e) => toggleMenuEnabled(item, e.target.checked)}
-                              disabled={!venueId}
+                              disabled={!venueId || !canManageMenu}
                               inputProps={{ 'data-testid': `menu-enabled-${item.mediaId}` }}
                             />
                           )}
@@ -1524,7 +1547,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
                         </Stack>
                       ) : null}
                       {!catalogMode ? withdrawButtons(item, { venueProprietary: true }) : null}
-                      {!catalogMode ? (
+                      {!catalogMode && canManageMenu ? (
                         <Button
                           size="small"
                           variant="outlined"
@@ -1534,7 +1557,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
                           Edit
                         </Button>
                       ) : null}
-                      {!catalogMode && policyProfile === 'booking' ? (
+                      {!catalogMode && canManageMenu && policyProfile === 'booking' ? (
                         <Button
                           size="small"
                           data-testid={`feature-media-${item.mediaId}`}
@@ -1548,13 +1571,14 @@ export default function MediaPage({ mode = 'library' } = {}) {
                           {openBays[item.mediaId] ? 'Hide bays' : 'Bay progress'}
                         </Button>
                       ) : null}
-                      {!catalogMode && policyProfile === 'theme_park' ? (
+                      {!catalogMode && canManageMenu && hasRide && supportsThemePark(item) ? (
                         <Button
                           size="small"
-                          disabled={sessionActive || selected || item.enabled !== true}
-                          onClick={() => setSelectedMediaId(item.mediaId)}
+                          data-testid={`set-ride-${item.mediaId}`}
+                          disabled={selected || item.enabled !== true}
+                          onClick={() => saveRide(item.mediaId, '')}
                         >
-                          {selected ? 'Locked ride' : 'Set as venue ride'}
+                          {selected ? 'Ride at this venue' : 'Make this the ride'}
                         </Button>
                       ) : null}
                       {!catalogMode && policyProfile === 'booking' && featuredRank >= 0 ? (
@@ -1668,440 +1692,427 @@ export default function MediaPage({ mode = 'library' } = {}) {
       )}
 
       {editorOpen && catalogMode && !catalogReadOnly && (
-                <Box
-          component="form"
-          data-testid="media-editor-form"
-          onSubmit={(event) => {
-            event.preventDefault()
-            handleSave()
-          }}
-          id="media-editor-form"
-          sx={{ maxWidth: '64rem', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 2, overflow: 'hidden' }}
-        >
-          {banditCatalogLocked ? (
-            <Alert severity="info" sx={{ mb: 2 }} data-testid="bandit-catalog-locked">
-              Bandit catalog titles are edited by a Cloud Administrator.
-            </Alert>
-          ) : null}
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.22fr) minmax(0, 1fr)' },
-              gap: 3,
-              alignItems: 'start',
-              ...(banditCatalogLocked ? { pointerEvents: 'none', opacity: 0.72 } : {}),
-            }}
-          >
-            <Stack spacing={2}>
-              <Typography variant="subtitle2">Metadata and media</Typography>
-              <TextField
-                label="Name"
-                fullWidth
-                required
-                name="media-title-name"
-                autoComplete="off"
-                value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                inputProps={{ autoComplete: 'off' }}
-              />
-              <TextField
-                label="Description"
-                fullWidth
-                multiline
-                rows={2}
-                name="media-title-description"
-                autoComplete="off"
-                value={draft.description}
-                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                inputProps={{ autoComplete: 'off' }}
-              />
-              <TextField
-                label="Version"
-                type="number"
-                fullWidth
-                name="media-title-version"
-                autoComplete="off"
-                value={draft.version}
-                onChange={(e) => setDraft({ ...draft, version: parseInt(e.target.value, 10) || 1 })}
-                inputProps={{ autoComplete: 'off' }}
-              />
-              <TextField
-                label="Tags (comma-separated)"
-                fullWidth
-                name="media-title-tags"
-                autoComplete="off"
-                value={draft.tags}
-                onChange={(e) => setDraft({ ...draft, tags: e.target.value })}
-                inputProps={{ autoComplete: 'off' }}
-              />
-              <Typography variant="body2" color="text.secondary">16:9 cover</Typography>
-              {bannerForItem({ ...draft, mediaId: editingId }) ? (
-                <Box
-                  component="img"
-                  src={bannerForItem({ ...draft, mediaId: editingId })}
-                  alt="Cover preview"
-                  sx={MEDIA_BANNER_SX}
-                />
-              ) : (
-                <Typography variant="body2" color="text.secondary">No cover uploaded</Typography>
-              )}
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={Boolean(uploading)}
-                onClick={() => imageInputRef.current?.click()}
-                data-testid="upload-media-image"
-                sx={{ alignSelf: 'flex-start' }}
-              >
-                {uploading === 'image' ? 'Uploading…' : (draft.image ? 'Replace image' : 'Upload image')}
-              </Button>
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept="image/*"
-                hidden
-                data-testid="upload-media-image-input"
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  handleUpload('image', file)
-                }}
-              />
-              <Typography variant="body2" color="text.secondary">Demo video</Typography>
-              {isPlayableDemo(draft.demoVideo) ? (
-                <Box
-                  component="video"
-                  src={draft.demoVideo}
-                  controls
-                  data-testid="media-demo-preview"
-                  sx={{ width: '100%', borderRadius: 1, bgcolor: 'black' }}
-                />
-              ) : (
-                <Typography variant="body2" color="text.secondary" data-testid="media-demo-empty">
-                  No trailer uploaded
-                </Typography>
-              )}
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={Boolean(uploading)}
-                onClick={() => videoInputRef.current?.click()}
-                data-testid="upload-media-video"
-                sx={{ alignSelf: 'flex-start' }}
-              >
-                {uploading === 'demoVideo' ? 'Uploading…' : 'Upload MP4'}
-              </Button>
-              <input
-                ref={videoInputRef}
-                type="file"
-                accept="video/mp4,application/vnd.apple.mpegurl,.m3u8"
-                hidden
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  handleUpload('demoVideo', file)
-                }}
-              />
-              <Box
-                data-testid="media-gameplay-rules"
-                sx={{ p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}
-              >
-                <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Gameplay and mode rules</Typography>
-                <Stack spacing={2}>
-                  <TextField
-                    select
-                    label="Age rating"
-                    fullWidth
-                    value={draft.ageRating}
-                    onChange={(e) => setDraft({ ...draft, ageRating: e.target.value })}
-                  >
-                    <MenuItem value="8+">8+</MenuItem>
-                    <MenuItem value="13+">13+</MenuItem>
-                    <MenuItem value="18+">18+</MenuItem>
-                  </TextField>
-                  <TextField
-                    select
-                    label="Intensity"
-                    fullWidth
-                    value={draft.intensityLevel}
-                    onChange={(e) => setDraft({ ...draft, intensityLevel: e.target.value })}
-                  >
-                    <MenuItem value="low">low</MenuItem>
-                    <MenuItem value="moderate">moderate</MenuItem>
-                    <MenuItem value="high">high</MenuItem>
-                  </TextField>
-                  <TextField
-                    label="Recommended duration (minutes)"
-                    type="number"
-                    fullWidth
-                    value={draft.recommendedDurationMin}
-                    onChange={(e) => setDraft({ ...draft, recommendedDurationMin: e.target.value })}
-                  />
-                  <TextField
-                    label="Min players"
-                    type="number"
-                    fullWidth
-                    value={draft.minPlayers}
-                    onChange={(e) => setDraft({ ...draft, minPlayers: e.target.value })}
-                  />
-                  <TextField
-                    label="Max players"
-                    type="number"
-                    fullWidth
-                    value={draft.maxPlayers}
-                    onChange={(e) => setDraft({ ...draft, maxPlayers: e.target.value })}
-                  />
-                  <Typography variant="body2">Supported modes</Typography>
-                  <FormGroup data-testid="media-supported-modes" sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
-                    {MODE_OPTIONS.map((mode) => (
-                      <FormControlLabel
-                        key={mode.id}
-                        control={(
-                          <Checkbox
-                            checked={(draft.modes || []).includes(mode.id)}
-                            onChange={() => setDraft((prev) => {
-                              const current = modesFromItem(prev.modes)
-                              const next = current.includes(mode.id)
-                                ? current.filter((id) => id !== mode.id)
-                                : [...current, mode.id]
-                              return { ...prev, modes: next.length ? next : ['solo'] }
-                            })}
-                            inputProps={{ 'data-testid': `media-mode-${mode.id}` }}
-                          />
-                        )}
-                        label={mode.label}
-                      />
-                    ))}
-                  </FormGroup>
-                </Stack>
-              </Box>
-            </Stack>
-            <Stack spacing={2}>
-              <Typography variant="subtitle2">Build, status, and rules</Typography>
-              <TextField
-                select
-                label="Catalog status"
-                value={displayedCatalogStatus(draft)}
-                onChange={(e) => setDraft({ ...draft, catalogStatus: e.target.value })}
-                sx={{ minWidth: 180, maxWidth: 280 }}
-                inputProps={{ 'data-testid': 'media-catalog-status' }}
-              >
-                {CATALOG_STATUS_OPTIONS.map((option) => (
-                  <MenuItem
-                    key={option.value}
-                    value={option.value}
-                    disabled={option.value === 'published' && !gate.passed}
-                  >
-                    {option.label}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <Chip
-                size="small"
-                color={gate.color}
-                label={gate.label}
-                data-testid="stage-gate-pill"
-                sx={{
-                  alignSelf: 'flex-start',
-                  height: 'auto',
-                  maxWidth: '100%',
-                  '& .MuiChip-label': { whiteSpace: 'normal', display: 'block', py: 0.75 },
-                }}
-              />
-              <Button
-                variant="outlined"
-                size="small"
-                disabled={Boolean(uploading)}
-                onClick={() => packageInputRef.current?.click()}
-                data-testid="upload-content-package"
-                sx={{ alignSelf: 'flex-start' }}
-              >
-                {uploading === 'package' ? 'Uploading…' : 'Upload content package'}
-              </Button>
-              <input
-                ref={packageInputRef}
-                type="file"
-                accept=".pak,.zip,application/octet-stream"
-                hidden
-                onChange={(e) => {
-                  const file = e.target.files?.[0]
-                  e.target.value = ''
-                  handlePackageUpload(file)
-                }}
-              />
-              <TextField
-                label="Content package object key"
-                fullWidth
-                value={draft.objectKey}
-                placeholder="Set when a package is uploaded"
-                sx={READONLY_META_SX}
-                InputProps={{ readOnly: true }}
-                inputProps={{ 'data-testid': 'media-object-key', readOnly: true }}
-              />
-              <TextField
-                label="Package size (MB)"
-                fullWidth
-                value={draft.packageSizeMb}
-                placeholder="Set when a package is uploaded"
-                sx={READONLY_META_SX}
-                InputProps={{ readOnly: true }}
-                inputProps={{ 'data-testid': 'media-package-size', readOnly: true }}
-              />
-              <TextField
-                label="SHA-256 hash"
-                fullWidth
-                value={draft.sha256}
-                placeholder="Set when a package is uploaded"
-                sx={READONLY_META_SX}
-                InputProps={{ readOnly: true }}
-                inputProps={{ 'data-testid': 'media-package-hash', readOnly: true, spellCheck: false }}
-              />
-              <TextField
-                label="Price per minute"
-                type="number"
-                fullWidth
-                value={draft.pricePerMinute}
-                onChange={(e) => setDraft({ ...draft, pricePerMinute: parseFloat(e.target.value) || 0 })}
-              />
-              <TextField
-                select
-                label="Visibility"
-                fullWidth
-                value={draft.visibility}
-                onChange={(e) => setDraft({ ...draft, visibility: e.target.value })}
-                disabled={lockOwnerOrg && !editingId}
-                inputProps={{ 'data-testid': 'media-visibility' }}
-              >
-                <MenuItem value="public">public</MenuItem>
-                <MenuItem value="private">private</MenuItem>
-              </TextField>
-              <TextField
-                label="Owner org id"
-                fullWidth
-                value={lockOwnerOrg && !editingId ? (callerOrgId || draft.ownerOrgId) : draft.ownerOrgId}
-                onChange={(e) => setDraft({ ...draft, ownerOrgId: e.target.value })}
-                disabled={lockOwnerOrg}
-                helperText={ownerHelper}
-                inputProps={{ autoComplete: 'off', 'data-testid': 'media-owner-org' }}
-              />
-              <FormControlLabel
-                control={(
-                  <Switch
-                    checked={Boolean(draft.isFeatured)}
-                    onChange={(e) => setDraft({ ...draft, isFeatured: e.target.checked })}
-                    inputProps={{ 'data-testid': 'media-featured' }}
-                  />
-                )}
-                label="Featured in catalog"
-              />
-              <TextField
-                label="Featured priority"
-                type="number"
-                fullWidth
-                value={draft.featuredPriority}
-                disabled={!draft.isFeatured}
-                onChange={(e) => setDraft({ ...draft, featuredPriority: e.target.value })}
-                inputProps={{ 'data-testid': 'media-featured-priority' }}
-              />
-              <Typography variant="body2">Supported profiles</Typography>
-              <FormGroup
-                data-testid="media-supported-profiles"
-                sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}
-              >
-                {PROFILE_OPTIONS.map((profile) => (
-                  <FormControlLabel
-                    key={profile.id}
-                    control={(
-                      <Checkbox
-                        checked={(draft.supportedProfiles || []).includes(profile.id)}
-                        onChange={() => setDraft((prev) => {
-                          const current = prev.supportedProfiles || []
-                          const next = current.includes(profile.id)
-                            ? current.filter((id) => id !== profile.id)
-                            : [...current, profile.id]
-                          return {
-                            ...prev,
-                            supportedProfiles: next,
-                            themeParkMinutes: next.includes('theme_park') ? prev.themeParkMinutes : '',
-                          }
-                        })}
-                        inputProps={{ 'data-testid': `media-profile-${profile.id}` }}
-                      />
-                    )}
-                    label={profile.label}
-                  />
-                ))}
-              </FormGroup>
-              {themeParkSelected ? (
-                <TextField
-                  label="Theme park length (minutes)"
-                  type="number"
-                  fullWidth
-                  value={draft.themeParkMinutes}
-                  onChange={(e) => setDraft({ ...draft, themeParkMinutes: e.target.value })}
-                  helperText="Ride length for one player. Alpine Trail Run is 8."
-                  inputProps={{ min: 1, max: 30, 'data-testid': 'media-theme-park-minutes' }}
-                />
-              ) : null}
-              <FormControlLabel
-                control={(
-                  <Switch
-                    checked={draft.testMedia}
-                    onChange={(e) => setDraft({ ...draft, testMedia: e.target.checked })}
-                  />
-                )}
-                label="Test media"
-              />
-              {draft.testMedia ? (
-                <>
-                  <TextField
-                    select
-                    label="Simulation mode"
-                    fullWidth
-                    value={draft.simulationMode}
-                    onChange={(e) => setDraft({ ...draft, simulationMode: e.target.value })}
-                  >
-                    <MenuItem value="deterministic">deterministic</MenuItem>
-                    <MenuItem value="random">random</MenuItem>
-                    <MenuItem value="playback">playback</MenuItem>
-                  </TextField>
-                  {draft.simulationMode === 'deterministic' ? (
-                    <TextField
-                      select
-                      label="Deterministic scene"
-                      fullWidth
-                      value={draft.deterministicConfig}
-                      onChange={(e) => setDraft({ ...draft, deterministicConfig: e.target.value })}
-                    >
-                      <MenuItem value="Default">Default (Deterministic)</MenuItem>
-                      <MenuItem value="Cut Scene">Cut Scene</MenuItem>
-                      <MenuItem value="Falling Test">Fall Test</MenuItem>
-                    </TextField>
-                  ) : null}
-                </>
-              ) : null}
-            </Stack>
-          </Box>
-          <Stack
-            direction="row"
-            spacing={1}
-            justifyContent="flex-end"
-            data-testid="media-editor-footer"
-            sx={{
-              mt: 2,
-              mx: -2,
-              mb: -2,
-              py: 1.5,
-              px: 2,
-              bgcolor: '#161B22',
-              borderTop: '1px solid #263042',
-            }}
-          >
-            <Button type="button" onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button>
-            <Button type="submit" variant="contained" disabled={saving || !draft.name.trim() || banditCatalogLocked}>
-              {saving ? 'Saving…' : editingId ? 'Save Changes' : 'Create'}
-            </Button>
-          </Stack>
+                <Box
+          component="form"
+          data-testid="media-editor-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            handleSave()
+          }}
+          id="media-editor-form"
+          sx={{ maxWidth: '64rem', border: '1px solid', borderColor: 'divider', borderRadius: 1, p: 2, overflow: 'hidden' }}
+        >
+          {banditCatalogLocked ? (
+            <Alert severity="info" sx={{ mb: 2 }} data-testid="bandit-catalog-locked">
+              Bandit catalog titles are edited by a Cloud Administrator.
+            </Alert>
+          ) : null}
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1.22fr) minmax(0, 1fr)' },
+              gap: 3,
+              alignItems: 'start',
+              ...(banditCatalogLocked ? { pointerEvents: 'none', opacity: 0.72 } : {}),
+            }}
+          >
+            <Stack spacing={2}>
+              <Typography variant="subtitle2">Metadata and media</Typography>
+              <TextField
+                label="Name"
+                fullWidth
+                required
+                name="media-title-name"
+                autoComplete="off"
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                inputProps={{ autoComplete: 'off' }}
+              />
+              <TextField
+                label="Description"
+                fullWidth
+                multiline
+                rows={2}
+                name="media-title-description"
+                autoComplete="off"
+                value={draft.description}
+                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                inputProps={{ autoComplete: 'off' }}
+              />
+              <TextField
+                label="Version"
+                type="number"
+                fullWidth
+                name="media-title-version"
+                autoComplete="off"
+                value={draft.version}
+                onChange={(e) => setDraft({ ...draft, version: parseInt(e.target.value, 10) || 1 })}
+                inputProps={{ autoComplete: 'off' }}
+              />
+              <TextField
+                label="Tags (comma-separated)"
+                fullWidth
+                name="media-title-tags"
+                autoComplete="off"
+                value={draft.tags}
+                onChange={(e) => setDraft({ ...draft, tags: e.target.value })}
+                inputProps={{ autoComplete: 'off' }}
+              />
+              <Typography variant="body2" color="text.secondary">16:9 cover</Typography>
+              {bannerForItem({ ...draft, mediaId: editingId }) ? (
+                <Box
+                  component="img"
+                  src={bannerForItem({ ...draft, mediaId: editingId })}
+                  alt="Cover preview"
+                  sx={MEDIA_BANNER_SX}
+                />
+              ) : (
+                <Typography variant="body2" color="text.secondary">No cover uploaded</Typography>
+              )}
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={Boolean(uploading)}
+                onClick={() => imageInputRef.current?.click()}
+                data-testid="upload-media-image"
+                sx={{ alignSelf: 'flex-start' }}
+              >
+                {uploading === 'image' ? 'Uploading…' : (draft.image ? 'Replace image' : 'Upload image')}
+              </Button>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                hidden
+                data-testid="upload-media-image-input"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  handleUpload('image', file)
+                }}
+              />
+              <Typography variant="body2" color="text.secondary">Demo video</Typography>
+              {isPlayableDemo(draft.demoVideo) ? (
+                <Box
+                  component="video"
+                  src={draft.demoVideo}
+                  controls
+                  data-testid="media-demo-preview"
+                  sx={{ width: '100%', borderRadius: 1, bgcolor: 'black' }}
+                />
+              ) : (
+                <Typography variant="body2" color="text.secondary" data-testid="media-demo-empty">
+                  No trailer uploaded
+                </Typography>
+              )}
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={Boolean(uploading)}
+                onClick={() => videoInputRef.current?.click()}
+                data-testid="upload-media-video"
+                sx={{ alignSelf: 'flex-start' }}
+              >
+                {uploading === 'demoVideo' ? 'Uploading…' : 'Upload MP4'}
+              </Button>
+              <input
+                ref={videoInputRef}
+                type="file"
+                accept="video/mp4,application/vnd.apple.mpegurl,.m3u8"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  handleUpload('demoVideo', file)
+                }}
+              />
+              <Box
+                data-testid="media-gameplay-rules"
+                sx={{ p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}
+              >
+                <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Gameplay and mode rules</Typography>
+                <Stack spacing={2}>
+                  <TextField
+                    select
+                    label="Age rating"
+                    fullWidth
+                    value={draft.ageRating}
+                    onChange={(e) => setDraft({ ...draft, ageRating: e.target.value })}
+                  >
+                    <MenuItem value="8+">8+</MenuItem>
+                    <MenuItem value="13+">13+</MenuItem>
+                    <MenuItem value="18+">18+</MenuItem>
+                  </TextField>
+                  <TextField
+                    select
+                    label="Intensity"
+                    fullWidth
+                    value={draft.intensityLevel}
+                    onChange={(e) => setDraft({ ...draft, intensityLevel: e.target.value })}
+                  >
+                    <MenuItem value="low">low</MenuItem>
+                    <MenuItem value="moderate">moderate</MenuItem>
+                    <MenuItem value="high">high</MenuItem>
+                  </TextField>
+                  <TextField
+                    label="Recommended duration (minutes)"
+                    type="number"
+                    fullWidth
+                    value={draft.recommendedDurationMin}
+                    onChange={(e) => setDraft({ ...draft, recommendedDurationMin: e.target.value })}
+                  />
+                  <TextField
+                    label="Min players"
+                    type="number"
+                    fullWidth
+                    value={draft.minPlayers}
+                    onChange={(e) => setDraft({ ...draft, minPlayers: e.target.value })}
+                  />
+                  <TextField
+                    label="Max players"
+                    type="number"
+                    fullWidth
+                    value={draft.maxPlayers}
+                    onChange={(e) => setDraft({ ...draft, maxPlayers: e.target.value })}
+                  />
+                  <Typography variant="body2">Supported modes</Typography>
+                  <FormGroup data-testid="media-supported-modes" sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+                    {MODE_OPTIONS.map((mode) => (
+                      <FormControlLabel
+                        key={mode.id}
+                        control={(
+                          <Checkbox
+                            checked={(draft.modes || []).includes(mode.id)}
+                            onChange={() => setDraft((prev) => {
+                              const current = modesFromItem(prev.modes)
+                              const next = current.includes(mode.id)
+                                ? current.filter((id) => id !== mode.id)
+                                : [...current, mode.id]
+                              return { ...prev, modes: next.length ? next : ['solo'] }
+                            })}
+                            inputProps={{ 'data-testid': `media-mode-${mode.id}` }}
+                          />
+                        )}
+                        label={mode.label}
+                      />
+                    ))}
+                  </FormGroup>
+                </Stack>
+              </Box>
+            </Stack>
+            <Stack spacing={2}>
+              <Typography variant="subtitle2">Build, status, and rules</Typography>
+              <TextField
+                select
+                label="Catalog status"
+                value={displayedCatalogStatus(draft)}
+                onChange={(e) => setDraft({ ...draft, catalogStatus: e.target.value })}
+                sx={{ minWidth: 180, maxWidth: 280 }}
+                inputProps={{ 'data-testid': 'media-catalog-status' }}
+              >
+                {CATALOG_STATUS_OPTIONS.map((option) => (
+                  <MenuItem
+                    key={option.value}
+                    value={option.value}
+                    disabled={option.value === 'published' && !gate.passed}
+                  >
+                    {option.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <Chip
+                size="small"
+                color={gate.color}
+                label={gate.label}
+                data-testid="stage-gate-pill"
+                sx={{
+                  alignSelf: 'flex-start',
+                  height: 'auto',
+                  maxWidth: '100%',
+                  '& .MuiChip-label': { whiteSpace: 'normal', display: 'block', py: 0.75 },
+                }}
+              />
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={Boolean(uploading)}
+                onClick={() => packageInputRef.current?.click()}
+                data-testid="upload-content-package"
+                sx={{ alignSelf: 'flex-start' }}
+              >
+                {uploading === 'package' ? 'Uploading…' : 'Upload content package'}
+              </Button>
+              <input
+                ref={packageInputRef}
+                type="file"
+                accept=".pak,.zip,application/octet-stream"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  e.target.value = ''
+                  handlePackageUpload(file)
+                }}
+              />
+              <TextField
+                label="Content package object key"
+                fullWidth
+                value={draft.objectKey}
+                placeholder="Set when a package is uploaded"
+                sx={READONLY_META_SX}
+                InputProps={{ readOnly: true }}
+                inputProps={{ 'data-testid': 'media-object-key', readOnly: true }}
+              />
+              <TextField
+                label="Package size (MB)"
+                fullWidth
+                value={draft.packageSizeMb}
+                placeholder="Set when a package is uploaded"
+                sx={READONLY_META_SX}
+                InputProps={{ readOnly: true }}
+                inputProps={{ 'data-testid': 'media-package-size', readOnly: true }}
+              />
+              <TextField
+                label="SHA-256 hash"
+                fullWidth
+                value={draft.sha256}
+                placeholder="Set when a package is uploaded"
+                sx={READONLY_META_SX}
+                InputProps={{ readOnly: true }}
+                inputProps={{ 'data-testid': 'media-package-hash', readOnly: true, spellCheck: false }}
+              />
+              <TextField
+                label="Price per minute"
+                type="number"
+                fullWidth
+                value={draft.pricePerMinute}
+                onChange={(e) => setDraft({ ...draft, pricePerMinute: parseFloat(e.target.value) || 0 })}
+              />
+              <TextField
+                select
+                label="Visibility"
+                fullWidth
+                value={draft.visibility}
+                onChange={(e) => setDraft({ ...draft, visibility: e.target.value })}
+                disabled={lockOwnerOrg && !editingId}
+                inputProps={{ 'data-testid': 'media-visibility' }}
+              >
+                <MenuItem value="public">public</MenuItem>
+                <MenuItem value="private">private</MenuItem>
+              </TextField>
+              <TextField
+                label="Owner org id"
+                fullWidth
+                value={lockOwnerOrg && !editingId ? (callerOrgId || draft.ownerOrgId) : draft.ownerOrgId}
+                onChange={(e) => setDraft({ ...draft, ownerOrgId: e.target.value })}
+                disabled={lockOwnerOrg}
+                helperText={ownerHelper}
+                inputProps={{ autoComplete: 'off', 'data-testid': 'media-owner-org' }}
+              />
+              <FormControlLabel
+                control={(
+                  <Switch
+                    checked={Boolean(draft.isFeatured)}
+                    onChange={(e) => setDraft({ ...draft, isFeatured: e.target.checked })}
+                    inputProps={{ 'data-testid': 'media-featured' }}
+                  />
+                )}
+                label="Featured in catalog"
+              />
+              <TextField
+                label="Featured priority"
+                type="number"
+                fullWidth
+                value={draft.featuredPriority}
+                disabled={!draft.isFeatured}
+                onChange={(e) => setDraft({ ...draft, featuredPriority: e.target.value })}
+                inputProps={{ 'data-testid': 'media-featured-priority' }}
+              />
+              <Typography variant="body2">Supported profiles</Typography>
+              <FormGroup
+                data-testid="media-supported-profiles"
+                sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}
+              >
+                {PROFILE_OPTIONS.map((profile) => (
+                  <FormControlLabel
+                    key={profile.id}
+                    control={(
+                      <Checkbox
+                        checked={(draft.supportedProfiles || []).includes(profile.id)}
+                        onChange={() => setDraft((prev) => {
+                          const current = prev.supportedProfiles || []
+                          const next = current.includes(profile.id)
+                            ? current.filter((id) => id !== profile.id)
+                            : [...current, profile.id]
+                          return {
+                            ...prev,
+                            supportedProfiles: next,
+                            themeParkSeconds: next.includes('theme_park') ? prev.themeParkSeconds : '',
+                          }
+                        })}
+                        inputProps={{ 'data-testid': `media-profile-${profile.id}` }}
+                      />
+                    )}
+                    label={profile.label}
+                  />
+                ))}
+              </FormGroup>
+              {themeParkSelected ? (
+                <TextField
+                  label="Ride length at a Theme Park (seconds)"
+                  fullWidth
+                  value={draft.themeParkSeconds}
+                  onChange={(e) => setDraft({ ...draft, themeParkSeconds: e.target.value.trim() })}
+                  error={Boolean(rideLengthProblem(draft.themeParkSeconds))}
+                  helperText={rideLengthProblem(draft.themeParkSeconds) || `180 to 600 seconds. ${draft.themeParkSeconds ? secondsAsClock(draft.themeParkSeconds) : 'Blank means 240 seconds.'} A venue can set its own length.`}
+                  inputProps={{ inputMode: 'numeric', 'data-testid': 'media-theme-park-seconds' }}
+                />
+              ) : null}
+              <FormControlLabel
+                control={(
+                  <Switch
+                    checked={draft.testMedia}
+                    onChange={(e) => setDraft({ ...draft, testMedia: e.target.checked })}
+                  />
+                )}
+                label="Test media"
+              />
+              {draft.testMedia ? (
+                <>
+                  <TextField
+                    select
+                    label="Simulation mode"
+                    fullWidth
+                    value={draft.simulationMode}
+                    onChange={(e) => setDraft({ ...draft, simulationMode: e.target.value })}
+                  >
+                    <MenuItem value="deterministic">deterministic</MenuItem>
+                    <MenuItem value="random">random</MenuItem>
+                    <MenuItem value="playback">playback</MenuItem>
+                  </TextField>
+                </>
+              ) : null}
+            </Stack>
+          </Box>
+          <Stack
+            direction="row"
+            spacing={1}
+            justifyContent="flex-end"
+            data-testid="media-editor-footer"
+            sx={{
+              mt: 2,
+              mx: -2,
+              mb: -2,
+              py: 1.5,
+              px: 2,
+              bgcolor: '#161B22',
+              borderTop: '1px solid #263042',
+            }}
+          >
+            <Button type="button" onClick={() => setEditorOpen(false)} disabled={saving}>Cancel</Button>
+            <Button type="submit" variant="contained" disabled={saving || !draft.name.trim() || banditCatalogLocked || Boolean(rideLengthProblem(draft.themeParkSeconds))}>
+              {saving ? 'Saving…' : editingId ? 'Save Changes' : 'Create'}
+            </Button>
+          </Stack>
         </Box>
       )}
           <Drawer
@@ -2224,7 +2235,7 @@ export default function MediaPage({ mode = 'library' } = {}) {
                 label="Featured at this venue"
               />
             ) : null}
-            {policyProfile === 'theme_park' ? (
+            {hasRide && supportsThemePark(venueEditor) ? (
               <>
                 <FormControlLabel
                   control={(
@@ -2234,15 +2245,16 @@ export default function MediaPage({ mode = 'library' } = {}) {
                       inputProps={{ 'data-testid': 'venue-lock-ride' }}
                     />
                   )}
-                  label="Lock as active ride"
+                  label="Make this the ride at this venue"
                 />
                 {venueDraft.lockRide ? (
                   <TextField
-                    label="Theme park cycle length (minutes)"
-                    type="number"
-                    value={venueDraft.themeParkMinutes}
-                    onChange={(e) => setVenueDraft({ ...venueDraft, themeParkMinutes: e.target.value })}
-                    inputProps={{ min: 1, max: 30, 'data-testid': 'venue-theme-park-minutes' }}
+                    label="Ride length (seconds)"
+                    value={venueDraft.rideSeconds}
+                    onChange={(e) => setVenueDraft({ ...venueDraft, rideSeconds: e.target.value.trim() })}
+                    error={Boolean(rideLengthProblem(venueDraft.rideSeconds))}
+                    helperText={rideLengthProblem(venueDraft.rideSeconds) || rideLengthHelp(venueEditor, venueDraft.rideSeconds)}
+                    inputProps={{ inputMode: 'numeric', 'data-testid': 'venue-theme-park-seconds' }}
                   />
                 ) : null}
               </>

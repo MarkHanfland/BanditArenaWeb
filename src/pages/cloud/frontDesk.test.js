@@ -15,6 +15,8 @@ import {
   deskReadiness,
   formatNotReady,
   passFailureMessage,
+  extendChoices,
+  extendRoom,
   passPayload,
   partyLabels,
   paymentLabel,
@@ -284,6 +286,7 @@ test('FR-SW-UI-018: only a pass the camera reads or its code is sent for check-i
   assert.equal(isPassCode(''), false)
   assert.equal(passPayload(`  bandit-pass:${token}  `), `bandit-pass:${token}`)
   assert.equal(passFailureMessage('SESSION_PASS_EXPIRED'), 'Pass expired (60s limit) — ask player to refresh pass on phone.')
+  assert.match(passFailureMessage('CHECK_IN_NOT_OPEN'), /opens on the day of the booking/)
   assert.match(passFailureMessage('SESSION_PASS_DEVICE', { machineName: 'Sim Machine 3' }), /Sim Machine 3/)
 })
 
@@ -315,4 +318,17 @@ test('an Open marker never sits on top of the one before it', () => {
   const at = (spacing) => openMarkers(gaps, 30, 30, spacing).map((iso) => iso.slice(11, 16))
   assert.deepEqual(at(0), ['16:55', '17:00', '17:30', '18:00', '18:30'])
   assert.deepEqual(at(20), ['16:55', '17:30', '18:00', '18:30'])
+})
+
+test('SVC-031: time can be added up to the next booking less its turnover, a block, or closing', () => {
+  const at = (hhmm) => `2027-01-04T${hhmm}:00.000Z`
+  const item = { slotId: 's1', resourceId: 'm1', endTime: at('10:30') }
+  assert.equal(extendRoom(item, {}, [], 5, at('12:00')), 90)
+  const next = { slotId: 's2', resourceId: 'm1', status: 'booked', startTime: at('11:00') }
+  assert.equal(extendRoom(item, {}, [next], 5, at('12:00')), 25)
+  assert.equal(extendRoom(item, {}, [{ ...next, status: 'cancelled' }, { ...next, resourceId: 'm2' }], 5, at('12:00')), 90)
+  assert.equal(extendRoom(item, { blocks: [{ startTime: at('10:45'), endTime: at('11:30') }] }, [], 5, at('12:00')), 15)
+  assert.deepEqual(extendChoices(90, 30), [15, 30, 60])
+  assert.deepEqual(extendChoices(25, 30), [15])
+  assert.deepEqual(extendChoices(10, 30), [])
 })

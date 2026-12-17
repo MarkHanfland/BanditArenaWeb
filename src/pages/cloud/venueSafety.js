@@ -15,7 +15,6 @@ export const SAFETY_STOP_RESET_RULES = [
 
 export const HOLD_SECONDS = [3, 4, 5, 6, 7, 8, 9, 10]
 const MIN_SPEED_MPS = 0.5
-const MPH_PER_MPS = 2.23694
 
 export function safetyFormFromVenue(venue) {
   return {
@@ -31,11 +30,6 @@ export function speedProblem(text) {
   if (value === '') return ''
   const speed = Number(value)
   return Number.isFinite(speed) && speed >= MIN_SPEED_MPS ? '' : `Enter ${MIN_SPEED_MPS} m/s or more, or leave it blank for no venue limit.`
-}
-
-export function speedInMph(text) {
-  const value = String(text ?? '').trim()
-  return value === '' || speedProblem(value) ? '' : `${(Number(value) * MPH_PER_MPS).toFixed(1)} mph`
 }
 
 /**

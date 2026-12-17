@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Stack, Tooltip } from '@mui/material'
+import { Alert, Button, Chip, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, Stack, Tooltip } from '@mui/material'
 import LoadingOverlay from '../../../components/shared/LoadingOverlay'
 import PageScaffold from '../../../components/shared/PageScaffold'
 import SafetyStopConfirmDialog from '../../../components/shared/SafetyStopConfirmDialog'
-import { dropPartyRider, endMachineCycle, getDispatchQueue, reassignPartyBay, sendMachineCommand, setMachineDispatchState } from '../../../api/cloud/client'
+import { dropPartyRider, endMachineCycle, getDispatchQueue, reassignPartyBay, setMachineDispatchState } from '../../../api/cloud/client'
 import { useVenue } from '../../../session/VenueContext'
+import { MachineNotes, useMachineCommands } from '../../../session/useMachineCommands'
 import { machineLiveStatus, secondsSinceSeen } from '../venueDashboard'
-import { fleetTileStyle, gateNeedsAttendant, idleGateChecklist, partyContext, safetyGateRows, showSafetyGate } from '../liveQueue'
+import { canTakeParty, gateNeedsAttendant, idleGateChecklist, machineTileStyle, partyContext, safetyGateRows, showSafetyGate } from '../liveQueue'
 import MachineDetail from './MachineDetail'
+import TitleSwitchDialog from './TitleSwitchDialog'
 
 const SOLO_TITLE_PROFILES = new Set(['home', 'booking', 'training'])
 
@@ -35,10 +37,10 @@ export default function MachineViewFrame({
   venueId,
   instanceId,
   live,
-  onSwitchTitle,
   dispatchQueue = null,
   onOpenInstance,
   onDispatchChanged,
+  commands: shared = null,
 }) {
   const venueCtx = useVenue()
   const profile = venueCtx?.venue?.policyProfile || 'booking'
@@ -58,7 +60,7 @@ export default function MachineViewFrame({
     () => safetyGateRows(dispatchMachine || {}, machine),
     [dispatchMachine, machine],
   )
-  const readyBay = (queue?.machines || []).find((item) => item.dispatchState === 'ready' && item.instanceId !== instanceId) || null
+  const readyBay = (queue?.machines || []).find((item) => canTakeParty(item) && item.instanceId !== instanceId) || null
   const gate = {
     show: profile === 'theme_park' && showSafetyGate(dispatchMachine),
     rows: gateRows,
@@ -81,7 +83,12 @@ export default function MachineViewFrame({
   const [closeOpen, setCloseOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [wait, setWait] = useState('')
-  const [note, setNote] = useState('')
+  const [switching, setSwitching] = useState(false)
+  const own = useMachineCommands(venueId, onDispatchChanged)
+  // The dashboard's own notes, so an answer that comes after Back is still shown.
+  const commands = shared || own
+  const waiting = commands.pending.includes(instanceId)
+  const linkDown = machine.linkUp === false
 
   useEffect(() => {
     if (profile !== 'theme_park' || dispatchQueue || !venueId) {
@@ -101,51 +108,37 @@ export default function MachineViewFrame({
     }
   }, [profile, venueId, dispatchQueue])
 
-  const send = async (type) => {
+  const send = async (payload, names = {}) => {
     setBusy(true)
-    setWait(type === 'safety-stop' ? 'Sending safety stop…' : 'Sending safety start…')
-    setNote('')
-    const result = await sendMachineCommand(venueId, instanceId, { type })
+    setWait(payload.type === 'safety-stop' ? 'Sending safety stop…' : 'Sending…')
+    await commands.ask(instanceId, payload, { machineName: title, ...names })
     setBusy(false)
     setWait('')
-    if (result.error) {
-      const message = result.error?.message || result.error?.error || result.error
-      setNote(typeof message === 'string' ? message : 'Command failed')
-      return
-    }
-    setNote(type === 'safety-stop' ? 'Safety stop sent' : 'Safety start sent')
   }
 
-  const finishDispatch = async (work, done, waiting = 'Working…') => {
+  const finishDispatch = async (work, done, waitText = 'Working…') => {
     setBusy(true)
-    setWait(waiting)
-    setNote('')
+    setWait(waitText)
     const result = await work()
     setBusy(false)
     setWait('')
     if (result.error) {
-      const message = result.error?.message || result.error?.error || result.error
-      setNote(typeof message === 'string' ? message : 'Action failed')
+      commands.say('dispatch', { severity: 'error', text: result.error })
       return
     }
-    setNote(done)
+    commands.say('dispatch', result.data?.machineAsked === false
+      ? { severity: 'warning', text: result.data.message }
+      : { severity: 'success', text: done })
     onDispatchChanged?.()
   }
 
-  let switchTip = ''
-  let switchEnabled = false
-  if (!onSwitchTitle) {
-    switchTip = 'Switch Title is not available on this screen'
-  } else if (!SOLO_TITLE_PROFILES.has(profile)) {
-    switchTip = 'Switch Title is for solo runs'
-  } else if (!solo) {
-    switchTip = 'Switch Title is locked during a group session'
-  } else {
-    switchEnabled = true
-    switchTip = 'Switch the title for this solo run'
-  }
+  const noun = profile === 'training' ? 'Scenario' : 'Title'
+  let switchTip = `Switch the ${noun.toLowerCase()} for this solo run`
+  if (!SOLO_TITLE_PROFILES.has(profile)) switchTip = 'Switch Title is for solo runs'
+  else if (!solo) switchTip = 'Switch Title is locked during a group session'
+  const switchEnabled = SOLO_TITLE_PROFILES.has(profile) && solo
 
-  const dispatchStyle = dispatchMachine ? fleetTileStyle(dispatchMachine.dispatchState) : null
+  const dispatchStyle = dispatchMachine ? machineTileStyle(dispatchMachine) : null
   const themePark = profile === 'theme_park'
   const dispatchState = dispatchMachine?.dispatchState || ''
   const idleDeck = themePark && (dispatchState === 'ready' || dispatchState === 'closed')
@@ -175,7 +168,7 @@ export default function MachineViewFrame({
   )
 
   const actions = (
-    <Stack direction="row" spacing={1} alignItems="center">
+    <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap">
       {themePark && dispatchState && dispatchState !== 'in_cycle' ? (
         <Button
           variant="outlined"
@@ -192,19 +185,19 @@ export default function MachineViewFrame({
             setCloseOpen(true)
           }}
           data-testid="machine-close-bay"
-          sx={{ minHeight: 36, color: '#fff', borderColor: 'rgba(255,255,255,0.4)' }}
+          sx={{ minHeight: 44, color: '#fff', borderColor: 'rgba(255,255,255,0.4)' }}
         >
           {dispatchState === 'closed' ? 'Return to Service' : 'Out of Service'}
         </Button>
       ) : null}
-      {status.key !== 'safety_stop' && (themePark || status.key === 'operating') ? (
+      {!linkDown && status.key !== 'safety_stop' && (themePark || status.key === 'operating') ? (
         <Button
           color="error"
           variant="contained"
           disabled={busy}
           onClick={() => setStopOpen(true)}
           data-testid="machine-safety-stop"
-          sx={{ minHeight: 36 }}
+          sx={{ minHeight: 44 }}
         >
           Safety Stop
         </Button>
@@ -215,9 +208,20 @@ export default function MachineViewFrame({
           disabled={busy}
           onClick={() => setEndOpen(true)}
           data-testid="machine-end-cycle"
-          sx={{ minHeight: 36, color: '#fff', borderColor: 'rgba(255,255,255,0.4)' }}
+          sx={{ minHeight: 44, color: '#fff', borderColor: 'rgba(255,255,255,0.4)' }}
         >
           End Cycle
+        </Button>
+      ) : null}
+      {profile === 'training' && status.key === 'operating' ? (
+        <Button
+          variant="outlined"
+          disabled={busy || waiting}
+          onClick={() => send({ type: status.paused ? 'session-resume' : 'session-pause' })}
+          data-testid="machine-pause"
+          sx={{ minHeight: 44, color: '#fff', borderColor: 'rgba(255,255,255,0.4)' }}
+        >
+          {status.paused ? 'Resume' : 'Pause'}
         </Button>
       ) : null}
       {!themePark && status.key === 'operating' ? (
@@ -225,24 +229,35 @@ export default function MachineViewFrame({
           <span>
             <Button
               variant="outlined"
-              disabled={!switchEnabled || busy}
-              onClick={onSwitchTitle}
+              disabled={!switchEnabled || busy || waiting}
+              onClick={() => setSwitching(true)}
               data-testid="machine-switch-title"
-              sx={{ minHeight: 36, color: '#fff', borderColor: 'rgba(255,255,255,0.4)' }}
+              sx={{ minHeight: 44, color: '#fff', borderColor: 'rgba(255,255,255,0.4)' }}
             >
-              Switch Title
+              {`Switch ${noun}`}
             </Button>
           </span>
         </Tooltip>
       ) : null}
-      {status.key === 'safety_stop' ? (
+      {!themePark && (status.key === 'operating' || (status.key === 'safety_stop' && machine.sessionActive === true)) && !linkDown ? (
+        <Button
+          variant="outlined"
+          disabled={busy || waiting}
+          onClick={() => setEndOpen(true)}
+          data-testid="machine-end-session"
+          sx={{ minHeight: 44, color: '#fff', borderColor: 'rgba(255,255,255,0.4)' }}
+        >
+          End Session
+        </Button>
+      ) : null}
+      {status.key === 'safety_stop' && !linkDown ? (
         <Button
           color="success"
           variant="contained"
           disabled={busy}
           onClick={() => setStartOpen(true)}
           data-testid="machine-safety-start"
-          sx={{ minHeight: 36 }}
+          sx={{ minHeight: 44 }}
         >
           Safety Start
         </Button>
@@ -262,7 +277,24 @@ export default function MachineViewFrame({
       actions={actions}
     >
       <LoadingOverlay open={busy} message={wait || 'Working…'} />
-      {note ? <Chip size="small" label={note} data-testid="machine-command-note" sx={{ alignSelf: 'flex-start', mb: 0.5 }} /> : null}
+      <MachineNotes notes={commands.notes} onClose={commands.clear} testId="machine-command-note" />
+      {linkDown ? (
+        <Alert severity="warning" data-testid="machine-link-down">
+          This machine is not connected, so it cannot be stopped from here. Use the stop button on the machine.
+        </Alert>
+      ) : null}
+      <TitleSwitchDialog
+        open={switching}
+        venueId={venueId}
+        currentMediaId={session?.mediaId}
+        machineName={title}
+        noun={noun}
+        onClose={() => setSwitching(false)}
+        onPick={(item) => {
+          setSwitching(false)
+          send({ type: 'session-title', mediaId: item.mediaId }, { titleName: item.name || item.title })
+        }}
+      />
       <MachineDetail
         venueId={venueId}
         instanceId={instanceId}
@@ -294,7 +326,7 @@ export default function MachineViewFrame({
         onCancel={() => setStopOpen(false)}
         onConfirm={() => {
           setStopOpen(false)
-          send('safety-stop')
+          send({ type: 'safety-stop' })
         }}
       />
       <Dialog open={closeOpen} onClose={busy ? undefined : () => setCloseOpen(false)} data-testid="machine-close-bay-dialog">
@@ -324,10 +356,12 @@ export default function MachineViewFrame({
         </DialogActions>
       </Dialog>
       <Dialog open={endOpen} onClose={busy ? undefined : () => setEndOpen(false)} data-testid="machine-end-cycle-dialog">
-        <DialogTitle>End this cycle?</DialogTitle>
+        <DialogTitle>{themePark ? 'End this cycle?' : 'End this session?'}</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            End Cycle stops the ride on this machine and moves it to unloading. The rest of the group keeps running.
+            {themePark
+              ? 'End Cycle stops the ride on this machine and moves it to unloading. The rest of the group keeps running.'
+              : 'The machine stops the experience and closes the Player\'s session.'}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
@@ -338,10 +372,11 @@ export default function MachineViewFrame({
             data-testid="machine-end-cycle-confirm"
             onClick={() => {
               setEndOpen(false)
-              finishDispatch(() => endMachineCycle(venueId, instanceId), 'Cycle ended', 'Ending the cycle…')
+              if (themePark) finishDispatch(() => endMachineCycle(venueId, instanceId), 'Cycle ended', 'Ending the cycle…')
+              else send({ type: 'session-end' })
             }}
           >
-            End Cycle
+            {themePark ? 'End Cycle' : 'End Session'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -361,7 +396,7 @@ export default function MachineViewFrame({
             data-testid="machine-safety-start-confirm"
             onClick={() => {
               setStartOpen(false)
-              send('safety-start')
+              send({ type: 'safety-start' })
             }}
           >
             Safety Start

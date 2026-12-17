@@ -41,10 +41,10 @@ export async function playerCall(playerId: string, path: string) {
 }
 
 /** Send the console's cloud calls to the stub, as the staff identity a Cognito token would carry. */
-export async function forwardCloud(page, venueId = DATA.chicago) {
+export async function forwardCloud(page, venueId = DATA.chicago, groups = STAFF['cognito:groups']) {
   // The console remembers the venue a login last used. Start at the venue the dataset's treadmills are in.
   await page.addInitScript((id) => {
-    for (const username of ['test-venue-admin', 'test-front-desk']) {
+    for (const username of ['test-venue-admin', 'test-front-desk', 'test-cloud-admin', 'test-account-owner']) {
       window.localStorage.setItem(`bandit.venue.${username}`, id);
     }
   }, venueId);
@@ -53,7 +53,7 @@ export async function forwardCloud(page, venueId = DATA.chicago) {
     const url = new URL(request.url());
     const headers: Record<string, string> = {
       'content-type': 'application/json',
-      'x-stub-claims': JSON.stringify(STAFF),
+      'x-stub-claims': JSON.stringify({ ...STAFF, sub: groups === STAFF['cognito:groups'] ? STAFF.sub : `sub-${groups[0]}`, 'cognito:groups': groups }),
     };
     const tenant = request.headers()['x-bandit-tenant'];
     if (tenant) headers['x-bandit-tenant'] = tenant;
@@ -69,4 +69,27 @@ export async function forwardCloud(page, venueId = DATA.chicago) {
       body: await upstream.text(),
     });
   });
+}
+
+/** Give the Front Desk login its role at a venue, as an owner would: without one the cloud shows it nothing. */
+export async function grantVenueRole(role: string, venueId = DATA.chicago) {
+  const granted = await staffCall('/role-bindings', {
+    principal: `sub-bandit-${role}`, role, scopeType: 'site', scopeId: venueId,
+  }, 'POST');
+  expect(granted.status, JSON.stringify(granted.body)).toBeLessThan(300);
+}
+
+/** The machine reports in, as its own software does, so the cloud sees it connected. */
+export async function machineOnline(deviceId: string) {
+  const res = await fetch(`${STUB}/device/devices/${deviceId}/heartbeat`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-bandit-device-id': deviceId,
+      'x-bandit-operator-id': STAFF['custom:operatorId'],
+      'x-bandit-cert-thumbprint': 'test-thumbprint',
+    },
+    body: JSON.stringify({ status: 'online' }),
+  });
+  expect(res.status, 'the heartbeat').toBe(200);
 }

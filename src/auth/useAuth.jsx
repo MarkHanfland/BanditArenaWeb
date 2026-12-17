@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react'
 import { fetchAuthSession, signOut } from 'aws-amplify/auth'
 import { Hub } from 'aws-amplify/utils'
+import { TOKEN_REFRESHED } from './tokenRefreshed'
 import { normalizeCognitoGroups } from './rolePermissions'
 
 const AuthContext = createContext(null)
@@ -55,8 +56,9 @@ export function AuthProvider({
 
     syncSession()
 
-    const unsubscribe = Hub.listen('auth', () => {
+    const unsubscribe = Hub.listen('auth', ({ payload }) => {
       syncSession()
+      if (payload?.event === 'tokenRefresh') window.dispatchEvent(new Event(TOKEN_REFRESHED))
     })
 
     return unsubscribe

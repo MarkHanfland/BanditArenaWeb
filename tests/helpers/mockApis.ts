@@ -473,6 +473,10 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
           treadmillState: device.treadmillState || null,
           safetyLatched: device.safetyLatched === true,
           sessionActive: device.sessionActive === true,
+          paused: device.paused === true,
+          playerSession: device.playerSession || null,
+          dispatchGate: device.dispatchGate || null,
+          lastTurnoverSeconds: device.lastTurnoverSeconds ?? null,
         }));
       return json({ message: 'Venue details', venue: { ...venue, machines } });
     }
@@ -490,6 +494,13 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
       fixture.machineCommands.push(command);
       return json({ message: 'Command queued', command }, 202);
     }
+    const readCommand = path.match(/^\/venues\/([^/]+)\/devices\/([^/]+)\/commands\/([^/]+)$/);
+    if (readCommand && method === 'GET') {
+      const command = fixture.machineCommands.find((entry) => entry.commandId === decodeURIComponent(readCommand[3]));
+      if (!command) return json({ error: 'Command not found' }, 404);
+      // A test sets the machine's answer. Without one the machine has not answered yet.
+      return json({ message: 'Command', command: { ...command, ...(fixture.commandAnswer || {}) } });
+    }
     const machineLive = path.match(/^\/venues\/([^/]+)\/devices\/([^/]+)\/live$/);
     if (machineLive && method === 'GET') {
       const device = (fixture.instances || []).find((entry) => entry.instanceId === decodeURIComponent(machineLive[2]));
@@ -502,6 +513,7 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
           treadmillState: device.treadmillState || null,
           safetyLatched: device.safetyLatched === true,
           sessionActive: device.sessionActive === true,
+          paused: device.paused === true,
           services: device.services || [],
         },
         transitions: device.transitions || [],
@@ -514,6 +526,7 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
       const venues = fixture.venues || [{ ...demoVenue }];
       const venue = venues.find((entry) => entry.venueId === venueItem[1]);
       if (!venue) return json({ error: 'Venue not found' }, 404);
+      if (body.preview) return json({ preview: { activeSessions: 0, bookingCount: 0, bookings: [] }, message: 'Nothing is changed' });
       Object.assign(venue, body);
       fixture.venues = venues;
       return json({ venue, message: 'Venue updated' });
@@ -525,6 +538,33 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
       venue.status = 'deactivated';
       fixture.venues = venues;
       return json({ venue, message: 'Venue deactivated' });
+    }
+    if (path.match(/^\/venues\/[^/]+\/dispatch-queue\/stop-all$/) && method === 'POST') {
+      fixture.stopAllCalls = (fixture.stopAllCalls || 0) + 1;
+      const queued = (fixture.instances || [])
+        .filter((device) => device.linkUp && !device.safetyLatched && (device.treadmillState === 'OPERATING' || device.sessionActive))
+        .map((device) => {
+          const command = { commandId: `cmd-mock-${fixture.machineCommands.length + 1}`, instanceId: device.instanceId, type: 'safety-stop', status: 'queued' };
+          fixture.machineCommands.push(command);
+          return { instanceId: device.instanceId, displayName: device.displayName || device.instanceId, commandId: command.commandId };
+        });
+      const refused = fixture.stopAllRefused || [];
+      const missed = refused.map((item: { displayName: string }) => item.displayName).join(', ');
+      const message = [
+        queued.length ? `Safety stop sent to ${queued.length} machine${queued.length === 1 ? '' : 's'}.` : '',
+        missed ? `The stop did not reach ${missed}. Stop it at the machine.` : '',
+      ].filter(Boolean).join(' ') || 'No machine is running.';
+      return json({ message, stopped: queued.map((item) => item.instanceId), commands: queued, refused });
+    }
+    const partyDispatch = path.match(/^\/venues\/([^/]+)\/dispatch-queue\/entries\/([^/]+)\/dispatch$/);
+    if (partyDispatch && method === 'POST') {
+      fixture.partyDispatches = [...(fixture.partyDispatches || []), partyDispatch[2]];
+      if (fixture.partyDispatchError) return json({ error: fixture.partyDispatchError, code: 'NOT_BOARDING' }, 409);
+      return json({ message: 'Dispatched 2 machines.', queue: fixture.dispatchQueues[partyDispatch[1]] });
+    }
+    if (path.match(/^\/venues\/[^/]+\/training-board$/) && method === 'GET') {
+      if (fixture.trainingBoardDown) return json({ error: 'The service is not available' }, 503);
+      return json({ message: 'Training board', board: fixture.trainingBoard || { cohorts: [], media: [], trainees: [] } });
     }
     const dispatchQueue = path.match(/^\/venues\/([^/]+)\/dispatch-queue$/);
     if (dispatchQueue && method === 'GET') {
@@ -538,7 +578,8 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
         estimatedWaitMinutes: 0,
         readyMachines: 2,
         avgTurnoverSeconds: 48,
-        turnoverTargetSeconds: 60,
+        targetCycleSeconds: 240,
+        targetTurnoverSeconds: 60,
         machines: [
           { instanceId: 'instance-tp-01', displayName: 'TP-01 Cyclone', dispatchState: 'ready', gate: { sensedOk: true, heightCheck: 'OK', boundaryCheck: 'OK', safetyLatch: 'Secure' } },
           { instanceId: 'instance-tp-02', displayName: 'TP-02 Cyclone', dispatchState: 'ready', gate: { sensedOk: true, heightCheck: 'OK', boundaryCheck: 'OK', safetyLatch: 'Secure' } },
@@ -926,7 +967,28 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
         count: (fixture.auditLogs || []).length,
       });
     }
+    if (path === '/support-grants' && method === 'GET') {
+      return json({ message: 'Support access grants', grants: fixture.supportGrants || [] });
+    }
+    const endGrant = path.match(/^\/support-grants\/([^/]+)\/end$/);
+    if (endGrant && method === 'POST') {
+      const grant = (fixture.supportGrants || []).find((row) => row.grantId === endGrant[1]);
+      if (!grant) return json({ error: 'Support access grant not found' }, 404);
+      Object.assign(grant, { status: 'ended', endedAt: new Date().toISOString() });
+      return json({ message: 'Support access ended', grant });
+    }
+    if (path === '/admin/feature-flags' && method === 'GET') {
+      return json({ message: 'Feature flags', flags: fixture.featureFlags || [] });
+    }
+    const flagOverride = path.match(/^\/admin\/feature-flags\/([^/]+)\/overrides$/);
+    if (flagOverride && method === 'PUT') {
+      const body = route.request().postDataJSON() || {};
+      const flag = (fixture.featureFlags || []).find((row) => row.flagId === flagOverride[1]);
+      if (flag) Object.assign(flag, { enabled: body.enabled, override: true });
+      return json({ message: 'Feature flag override saved', override: flag });
+    }
     if (path === '/audit/data-export' && method === 'POST') {
+      const body = route.request().postDataJSON() || {};
       return json(
         {
           message: 'Data export ready',
@@ -939,6 +1001,7 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
       );
     }
     if (path === '/audit/erasure' && method === 'POST') {
+      const body = route.request().postDataJSON() || {};
       return json({
         message: 'Subject anonymized',
         subjectUserId: body.subjectUserId || body.userId,
@@ -979,6 +1042,7 @@ export async function mockCloudApi(page, fixture: CloudFixture = createCloudFixt
     {
       const retentionMatch = path.match(/^\/audit\/retention-policies\/([^/]+)$/);
       if (retentionMatch && method === 'PUT') {
+        const body = route.request().postDataJSON() || {};
         return json({
           message: 'Retention policy saved',
           policy: { dataClass: retentionMatch[1], retentionDays: body.retentionDays },

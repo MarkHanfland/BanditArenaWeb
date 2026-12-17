@@ -32,9 +32,11 @@ const roleCases: RoleCase[] = [
   },
   {
     roleId: 'technician',
-    expected: ['menu-group-fleet', 'menu-group-venue', 'menu-support', 'menu-media'],
+    expected: ['menu-group-fleet', 'menu-support'],
     notBuilt: ['menu-diagnostics'],
     notExpected: [
+      'menu-media',
+      'menu-group-venue',
       'menu-dashboard',
       'menu-fleet',
       'menu-media-catalog',
@@ -96,7 +98,7 @@ const roleCases: RoleCase[] = [
       'menu-audit',
       'menu-onboarding',
       'menu-venue',
-      'menu-venue-hours',
+      'menu-venue-configuration',
       'menu-group-venue',
       'menu-roles',
     ],
@@ -114,20 +116,21 @@ const roleCases: RoleCase[] = [
       'menu-accounts',
       'menu-usage',
       'menu-service-logs',
+      'menu-audit',
       'menu-group-venue',
       'menu-group-organization',
       'menu-staff',
     ],
-    notBuilt: ['menu-subscriptions', 'menu-roles', 'menu-audit'],
+    notBuilt: ['menu-subscriptions', 'menu-roles'],
     notExpected: ['menu-fleet', 'menu-group-fleet', 'menu-onboarding'],
   },
   {
     roleId: 'accountOwner',
     expected: [
       'menu-venue', 'menu-onboarding', 'menu-users', 'menu-reservations', 'menu-staff', 'menu-sessions', 'menu-incidents', 'menu-media', 'menu-media-catalog',
-      'menu-billing', 'menu-usage', 'menu-group-venue', 'menu-group-organization',
+      'menu-billing', 'menu-usage', 'menu-audit', 'menu-group-venue', 'menu-group-organization',
     ],
-    notBuilt: ['menu-audit', 'menu-notifications'],
+    notBuilt: ['menu-notifications'],
     notExpected: ['menu-dashboard', 'menu-fleet', 'menu-accounts', 'menu-service-logs', 'menu-group-fleet', 'menu-live-queue', 'menu-cohorts'],
   },
   {
@@ -187,7 +190,7 @@ for (const roleCase of roleCases) {
   });
 }
 
-test('Fleet Administrator unlocks venue hours after choosing a venue', async ({ page }) => {
+test('Fleet Administrator reads venue settings after choosing a venue', async ({ page }) => {
   await mockConsoleApis(page);
   const user = resolveE2eAdminUser('fleetAdmin');
   await page.goto('/?e2eAuthBypass=true');
@@ -196,14 +199,17 @@ test('Fleet Administrator unlocks venue hours after choosing a venue', async ({ 
   await page.getByLabel('Role').click();
   await page.getByRole('option', { name: user.label }).click();
   await page.getByTestId('login-submit').click();
-  await expect(page.getByTestId('menu-venue-hours')).toHaveCount(0);
+  await expect(page.getByTestId('menu-venue-configuration')).toHaveCount(0);
   await page.getByTestId('header-venue').click();
   await page.getByTestId('header-venue-venue-demo-001').click();
   await expandAllMenuGroups(page);
   await expect(page.getByTestId('menu-group-venue')).toBeVisible();
-  await page.getByTestId('menu-venue-hours').click();
+  await page.getByTestId('menu-venue-configuration').click();
   // The cloud lets them read the venue, not change it.
-  await expect(page.getByTestId('venue-hours')).toContainText('A Venue Administrator changes the hours.');
-  await expect(page.getByTestId('hours-save')).toHaveCount(0);
+  await expect(page.getByTestId('venue-configuration-read-only')).toContainText('A Venue Administrator or Account Owner changes them');
+  await expect(page.getByTestId('venue-type-change')).toHaveCount(0);
+  await page.getByTestId('settings-tab-hours').click();
+  await expect(page.getByTestId('venue-hours')).toBeVisible();
+  await expect(page.getByTestId('venue-configuration-save')).toHaveCount(0);
   await expect(page.getByTestId('hours-closed-monday')).toBeDisabled();
 });
