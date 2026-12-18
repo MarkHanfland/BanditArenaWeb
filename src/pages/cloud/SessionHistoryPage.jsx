@@ -134,6 +134,14 @@ function enrichSessionRow(session, user, deviceById, venueById) {
   }
 }
 
+/** FR-SW-SVC-010: the BanditArena version a session ran on, and how sure the record is. */
+function formatSessionRelease(session) {
+  if (!session?.release) return '—'
+  if (session.releaseSource === 'backfill') return `${session.release} (estimated from the machine record)`
+  if (session.releaseSource === 'device_record') return `${session.release} (from the machine's last heartbeat)`
+  return session.release
+}
+
 function hasHistoryScope(userId, venueId, instanceId) {
   return Boolean(userId || venueId || instanceId)
 }
@@ -552,6 +560,9 @@ export default function SessionHistoryPage({ initialUserId = null } = {}) {
                 Duration: {formatDuration(resolveDurationSeconds(selected))}
               </Typography>
               <Typography variant="body2">Media: {resolveMediaId(selected) || '—'}</Typography>
+              <Typography variant="body2" data-testid="session-detail-release">
+                BanditArena version: {formatSessionRelease(selected)}
+              </Typography>
               {metrics ? (
                 <Box>
                   <Typography variant="subtitle2" sx={{ mb: 0.5 }}>Metrics</Typography>
