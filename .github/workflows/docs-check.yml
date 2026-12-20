@@ -1,0 +1,25 @@
+name: Docs Check
+
+# Checks links, requirement IDs, and tracking across all Bandit repositories.
+# Run it locally with: python ../Bandit/scripts/validate_docs.py
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '**.md'
+      - '.github/workflows/docs-check.yml'
+  pull_request:
+    paths:
+      - '**.md'
+      - '.github/workflows/docs-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  cross-repo-docs:
+    uses: MarkHanfland/Bandit/.github/workflows/cross-repo-docs.yml@main
+    secrets:
+      WORKSPACE_TOKEN: ${{ secrets.WORKSPACE_TOKEN }}
