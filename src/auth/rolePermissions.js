@@ -40,12 +40,14 @@ const FLEET_ADMIN_CLOUD = [
 ]
 const TECHNICIAN_CLOUD = ['support', 'diagnostics']
 const DEVELOPER_CLOUD = ['reservations', 'users', 'staff', 'sessions', 'usage']
-const ACCOUNT_OWNER_CLOUD = [...VENUE_CLOUD, 'staff', 'onboarding', 'billing', 'media-catalog', 'usage', 'audit']
+// G-94: an Account Owner accepts or leaves an organization and decides whether it sees Player data.
+const ACCOUNT_OWNER_CLOUD = [...VENUE_CLOUD, 'staff', 'onboarding', 'billing', 'media-catalog', 'usage', 'audit', 'organizations']
 const BILLING_ADMIN_CLOUD = ['billing', 'media-catalog']
 const FRONT_DESK_CLOUD = ['venue', 'reservations', 'live-queue', 'cohorts', 'users', 'incidents']
 const ORG_ADMIN_CLOUD = ['organizations']
 const INSTRUCTOR_CLOUD = ['venue', 'cohorts', 'sessions']
-const SUPPORT_CLOUD = []
+// G-157: a Support Agent asks for and uses customer access on the Support page.
+const SUPPORT_CLOUD = ['support']
 
 export const ROLE_PERMISSIONS = {
   [ROLE_OPERATOR]: ['venue', 'media'],

@@ -91,7 +91,7 @@ export const MENU_LEAF_CATALOG = [
   { id: 'onboarding', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Onboarding', implemented: true },
   { id: 'billing', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Payments & Billing', implemented: true },
   { id: 'accounts', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Customers & Venues', implemented: true, policyProfiles: ['booking', 'theme_park', 'training'] },
-  { id: 'organizations', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Organizations', implemented: false, phase: 'Beta 2', policyProfiles: ['booking', 'theme_park', 'training'] },
+  { id: 'organizations', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Organizations', implemented: true, policyProfiles: ['booking', 'theme_park', 'training'] },
   { id: 'subscriptions', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Subscriptions', implemented: false, phase: 'Beta 1', policyProfiles: ['booking', 'theme_park', 'training'] },
   { id: 'pricing', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Pricing Rules', implemented: false, phase: 'Beta 1', policyProfiles: ['booking', 'theme_park', 'training'] },
   { id: 'usage', groupId: MENU_GROUP.ORGANIZATION, scope: MENU_SCOPE.ROOT, label: 'Usage Analytics', implemented: true },

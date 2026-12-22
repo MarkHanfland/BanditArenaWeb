@@ -54,7 +54,7 @@ test('Technician and Fleet Administrator see fleet pages, no business pages', ()
 test('Organization Admin, Instructor and Support Agent see only their own chrome', () => {
   assert.deepEqual([...menus('bandit-org-admin')], ['organizations'])
   assert.deepEqual([...menus('bandit-instructor')].sort(), ['cohorts', 'sessions', 'venue'])
-  assert.deepEqual([...menus('bandit-support')], [])
+  assert.deepEqual([...menus('bandit-support')], ['support'], 'G-157: the Support page, to ask for and use customer access')
 })
 
 test('Operator sees the venue dashboard and this venue experience library', () => {

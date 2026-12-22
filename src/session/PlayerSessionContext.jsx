@@ -17,7 +17,7 @@ import { listCatalogModels, listMedia, listUsers } from '../api/cloud'
 const DEVICE_PRODUCT_ID = import.meta.env?.VITE_DEVICE_PRODUCT_ID || 'bandit-arena-core'
 import { readLastPlayers, rememberPlayer } from './lastPlayers'
 import { formatSessionClock, sessionPhaseFrom, SESSION_PHASE, SESSION_PHASE_LABEL } from './playerSessionPhase'
-import { bootstrapMediaForLocalSim } from './localSimBootstrap'
+import { bootstrapMediaForLocalSim, isExplicitSimulationTitle } from './localSimBootstrap'
 
 const PlayerSessionContext = createContext(null)
 
@@ -187,11 +187,7 @@ export function PlayerSessionProvider({ children, deviceOnline = true, onSession
     () => mediaOptions.find((item) => item.mediaId === selectedMediaId) || null,
     [mediaOptions, selectedMediaId],
   )
-  const selectedMediaIsTest = Boolean(
-    selectedMedia?.testMedia
-    || selectedMedia?.mediaCategory === 'test_simulation'
-    || String(selectedMediaId || '').startsWith('media-sim-'),
-  )
+  const selectedMediaIsTest = isExplicitSimulationTitle(selectedMedia)
   const trackingReady = session?.trackingReady !== false
   const trackingBlocked = Boolean(session && session.trackingReady === false)
 
@@ -230,12 +226,8 @@ export function PlayerSessionProvider({ children, deviceOnline = true, onSession
     }
     const media = mediaOptions.find((item) => item.mediaId === mediaId)
     const deviceConfig = await getConfig()
-    const bootstrap = bootstrapMediaForLocalSim(media, deviceConfig.data?.profile, mediaId)
-    const isTestMedia = Boolean(bootstrap) || Boolean(
-      media?.testMedia
-      || media?.mediaCategory === 'test_simulation'
-      || String(mediaId).startsWith('media-sim-'),
-    )
+    const bootstrap = bootstrapMediaForLocalSim(media, deviceConfig.data?.profile)
+    const isTestMedia = Boolean(bootstrap) || isExplicitSimulationTitle(media)
     if (!isTestMedia) {
       const decision = user
         ? evaluateCloudStart({

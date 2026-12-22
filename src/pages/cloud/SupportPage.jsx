@@ -16,8 +16,10 @@ import {
 } from '@mui/material'
 import PageScaffold from '../../components/shared/PageScaffold'
 import { useAuth } from '../../auth/useAuth'
-import { cloudCapabilities } from '../../auth/rolePermissions'
+import { cloudCapabilities, extractGroupsFromUser } from '../../auth/rolePermissions'
 import { createSupportTicket, listSupportTickets } from '../../api/cloud'
+import { getSupportSession, subscribeSupportSession } from '../../api/cloud/supportSession'
+import SupportAccessPanel from './support/SupportAccessPanel'
 
 const STATUSES = ['', 'open', 'in_progress', 'waiting', 'resolved', 'closed']
 
@@ -39,6 +41,12 @@ function statusColor(status) {
 export default function SupportPage() {
   const { user } = useAuth()
   const canManage = cloudCapabilities(user).technician
+  // G-157: a Support Agent has no customer of their own; they see tickets only while using an access.
+  const supportAgent = extractGroupsFromUser(user).includes('bandit-support')
+  const supportOnly = supportAgent && !canManage && !cloudCapabilities(user).cloudAdmin
+  const [accessInUse, setAccessInUse] = useState(() => getSupportSession())
+  useEffect(() => subscribeSupportSession(() => setAccessInUse(getSupportSession())), [])
+  const ticketsHidden = supportOnly && accessInUse?.kind !== 'support'
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [actionMessage, setActionMessage] = useState('')
@@ -48,6 +56,11 @@ export default function SupportPage() {
   const [form, setForm] = useState({ subject: '', description: '', deviceId: '' })
 
   const load = useCallback(async () => {
+    if (ticketsHidden) {
+      setTickets([])
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError('')
     const result = await listSupportTickets(status ? { status } : {})
@@ -58,7 +71,7 @@ export default function SupportPage() {
       setTickets(result.data?.tickets || [])
     }
     setLoading(false)
-  }, [status])
+  }, [status, ticketsHidden, accessInUse])
 
   useEffect(() => {
     load()
@@ -91,6 +104,7 @@ export default function SupportPage() {
       description="Open a ticket for a treadmill that needs service. Field Service Technicians land here."
     >
       <Stack spacing={2} data-testid="support-page">
+        {supportAgent ? <SupportAccessPanel /> : null}
         {error ? <Alert severity="error">{error}</Alert> : null}
         {actionMessage ? <Alert severity="success" data-testid="support-action">{actionMessage}</Alert> : null}
 
@@ -130,6 +144,10 @@ export default function SupportPage() {
               Open ticket
             </Button>
           </Stack>
+        ) : supportOnly ? (
+          <Typography color="text.secondary" data-testid="support-tickets-hint">
+            {ticketsHidden ? 'Use an access above to see that customer\'s tickets.' : `Tickets of ${accessInUse.operatorId}, read-only.`}
+          </Typography>
         ) : (
           <Typography color="text.secondary">
             Field Service Technicians open and track tickets here.

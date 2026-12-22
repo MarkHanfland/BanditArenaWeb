@@ -49,6 +49,17 @@ function formatDayPass(session, machine, timeZone) {
   return 'Cloud Connected (Live)'
 }
 
+const SPEED_LIMIT_SOURCES = { machine: 'machine maximum', venue: 'venue setting', player: "Player's comfort limit" }
+
+/** FR-SW-CFG-012: the tread speed limit for this session, and the setting it came from. */
+export function speedLimitLabel(session) {
+  const mps = Number(session?.speedLimitMps)
+  if (!session?.active || !(mps > 0)) return 'No session'
+  const mph = (mps * 2.236936).toFixed(1)
+  const source = SPEED_LIMIT_SOURCES[session.speedLimitSource]
+  return `${mps.toFixed(1)} m/s (${mph} mph)${source ? ` · ${source}` : ''}`
+}
+
 function formatSupervision(session) {
   if (session?.soloMode === true || session?.soloModeEnabled === true || session?.supervision === 'solo' || session?.supervised === 'solo') {
     return 'Solo Mode Enabled'
@@ -296,6 +307,8 @@ function UserTab({ live }) {
             <Chip label={statusInfo.label} color={statusInfo.color} sx={{ mb: 2 }} />
             <Typography variant="body2" color="text.secondary">Speed</Typography>
             <Typography variant="h5">{userState?.userSpeed?.toFixed(2) || '0.00'} m/s</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>Speed limit</Typography>
+            <Typography variant="h6" data-testid="machine-user-speed-limit">{speedLimitLabel(machine?.playerSession)}</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>Position</Typography>
             <Typography variant="h6">
               {userState?.userPosition?.x?.toFixed(2) || '0.00'} m, {userState?.userPosition?.y?.toFixed(2) || '0.00'} m

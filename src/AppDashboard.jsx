@@ -30,6 +30,7 @@ import LogoutIcon from '@mui/icons-material/Logout'
 import StopCircleIcon from '@mui/icons-material/StopCircle'
 import PlayCircleFilledWhiteIcon from '@mui/icons-material/PlayCircleFilledWhite'
 import PageErrorBanner from './components/PageErrorBanner'
+import SupportSessionBanner from './components/SupportSessionBanner'
 import { clearPageError } from './pageError'
 import { mayLeavePage } from './session/unsavedChanges'
 import GroupIcon from '@mui/icons-material/Group'
@@ -96,6 +97,7 @@ import SessionHistoryPage from './pages/cloud/SessionHistoryPage'
 import ServiceLogsPage from './pages/cloud/ServiceLogsPage'
 import IncidentsPage from './pages/cloud/IncidentsPage'
 import SupportPage from './pages/cloud/SupportPage'
+import OrganizationsPage from './pages/cloud/OrganizationsPage'
 import OnboardingPage from './pages/cloud/OnboardingPage'
 
 import { useAuth } from './auth/useAuth'
@@ -166,6 +168,7 @@ const IMPLEMENTED_PANELS = {
   'service-logs': () => <ServiceLogsPage />,
   'venue-simulator': () => <VenueSimulatorPage />,
   support: () => <SupportPage />,
+  organizations: () => <OrganizationsPage />,
   onboarding: () => <OnboardingPage onContinue={() => window.dispatchEvent(new CustomEvent('bandit:open-reservations'))} />,
 }
 
@@ -993,6 +996,7 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
         </Box>
       )}
       <PageErrorBanner />
+      <SupportSessionBanner />
 
       {showDeviceChrome && <DeviceStatusBand deviceOnline={deviceOnline === true} />}
 

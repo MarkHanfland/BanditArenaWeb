@@ -82,7 +82,7 @@ function StaffLine({ operatorId, customerId, review }) {
 }
 
 /** FR-SW-UI-022: a customer, with its details, venues, and staff when it is opened. */
-export default function CustomerCard({ customer, review, expanded, own, onToggle, onOpen, onOpenStaff, onEdit, onAddVenue, onDeactivate, onReactivate }) {
+export default function CustomerCard({ customer, review, expanded, own, onToggle, onOpen, onOpenStaff, onEdit, onAddVenue, onDeactivate, onReactivate, onImpersonate }) {
   const open = isOpen(customer)
   const id = customer.customerId
   const unassigned = id === UNASSIGNED
@@ -119,6 +119,11 @@ export default function CustomerCard({ customer, review, expanded, own, onToggle
             <Stack direction="row" useFlexGap flexWrap="wrap" spacing={1}>
               <Button variant="outlined" disabled={!open} onClick={() => onOpen(id)} data-testid={`accounts-open-${id}`} sx={BUTTON}>Open in Console</Button>
               <Button disabled={customer.unknown} onClick={() => onEdit('customer', customer)} data-testid={`accounts-edit-${id}`} sx={BUTTON}>Edit</Button>
+              {onImpersonate && !own ? (
+                <Button disabled={!open || !customer.account} onClick={() => onImpersonate(customer)} data-testid={`accounts-impersonate-${id}`} sx={BUTTON}>
+                  Act as administrator
+                </Button>
+              ) : null}
               <StatusButton open={open} id={id} disabled={own && open} onDeactivate={() => onDeactivate(target)} onReactivate={() => onReactivate(target)} />
             </Stack>
             {customer.billingEmail ? <Typography variant="body2" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>Billing: {customer.billingEmail}</Typography> : null}

@@ -10,6 +10,7 @@ import { useVenue } from '../../session/VenueContext'
 import { buildDirectory, filterCustomers, isOpen } from './accounts/accountsDirectory'
 import CustomerCard from './accounts/CustomerCard'
 import DeactivateDialog from './accounts/DeactivateDialog'
+import ImpersonateDialog from './accounts/ImpersonateDialog'
 import NewCustomerDialog from './accounts/NewCustomerDialog'
 import PublicEnrollment from './accounts/PublicEnrollment'
 import RecordDialog from './accounts/RecordDialog'
@@ -37,6 +38,7 @@ export default function AccountsPage() {
   const [message, setMessage] = useState(null)
   const [editing, setEditing] = useState(null)
   const [closing, setClosing] = useState(null)
+  const [impersonating, setImpersonating] = useState(null)
   const [creating, setCreating] = useState(false)
   // Accounts made here, so a second try at adding a venue does not make another one.
   const madeAccounts = useRef(new Map())
@@ -198,6 +200,7 @@ export default function AccountsPage() {
               onAddVenue={(parent) => setEditing({ kind: 'venue', record: null, customer: parent })}
               onDeactivate={setClosing}
               onReactivate={reactivate}
+              onImpersonate={setImpersonating}
             />
           ))}
         </Box>
@@ -211,6 +214,16 @@ export default function AccountsPage() {
           customersUnavailable={Boolean(lists.customersError) && !lists.customers.length}
           onClose={() => setEditing(null)}
           onSave={save}
+        />
+      ) : null}
+      {impersonating ? (
+        <ImpersonateDialog
+          customer={impersonating}
+          onClose={() => setImpersonating(null)}
+          onStarted={(customer) => {
+            setImpersonating(null)
+            openScreen('venue', customer.customerId)
+          }}
         />
       ) : null}
       {closing ? <DeactivateDialog target={closing} onClose={() => setClosing(null)} onConfirm={deactivate} /> : null}

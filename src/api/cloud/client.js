@@ -5,6 +5,7 @@ import { attachSessionRecovery, sessionNeedsSignIn } from '../../auth/expiredSes
 import { getCloudApiBaseUrl } from '../../config/runtime'
 
 import { isE2eAuthBypass } from '../../auth/e2eAuth'
+import { IMPERSONATION_HEADER, SUPPORT_ACCESS_HEADER, supportHeadersFor } from './supportSession'
 
 
 
@@ -174,6 +175,11 @@ cloudApi.interceptors.request.use((config) => {
     delete config.headers['x-bandit-tenant']
 
   }
+
+  // G-157: impersonation and support access each travel as a header (supportSession.js).
+  delete config.headers[IMPERSONATION_HEADER]
+  delete config.headers[SUPPORT_ACCESS_HEADER]
+  Object.assign(config.headers, supportHeadersFor(tenant))
 
   // TR-OBS-002: one W3C trace per request; the cloud returns its id as correlationId.
 
@@ -1681,6 +1687,92 @@ export async function listSupportGrants() {
 
 export async function endSupportGrant(grantId) {
   return request(() => cloudApi.post(`/support-grants/${encodeURIComponent(grantId)}/end`, {}))
+}
+
+/** G-157 / FR-SW-SVC-016: a 15-minute token to act as a customer's administrator. */
+export async function createImpersonation(operatorId, reason) {
+  return request(() => cloudApi.post('/admin/impersonation', { operatorId, reason }))
+}
+
+/** G-157 / FR-SW-AUTH-017: a Support Agent asks to read one customer's records for an open ticket. */
+export async function requestSupportAccess({ tenantId, ticketId, reason, hours }) {
+  return request(() => cloudApi.post('/support-access', { tenantId, ticketId, reason, ...(hours ? { hours } : {}) }))
+}
+
+/** The Support Agent's own grants, newest first. */
+export async function listMySupportAccess() {
+  return request(() => cloudApi.get('/support-access'))
+}
+
+export async function endMySupportAccess(grantId) {
+  return request(() => cloudApi.post(`/support-access/${encodeURIComponent(grantId)}/end`, {}))
+}
+
+/* ----- G-94 / FR-SW-SVC-027: organizations ----- */
+
+export async function listOrganizations() {
+  return request(() => cloudApi.get('/organizations'))
+}
+
+export async function getOrganization(orgId) {
+  return request(() => cloudApi.get(`/organizations/${encodeURIComponent(orgId)}`))
+}
+
+export async function createOrganization(payload) {
+  return request(() => cloudApi.post('/organizations', payload))
+}
+
+export async function grantOrganizationAdmin(orgId, payload) {
+  return request(() => cloudApi.post(`/organizations/${encodeURIComponent(orgId)}/admins`, payload))
+}
+
+export async function revokeOrganizationAdmin(orgId, principal) {
+  return request(() => cloudApi.delete(`/organizations/${encodeURIComponent(orgId)}/admins/${encodeURIComponent(principal)}`))
+}
+
+export async function proposeOrganizationMember(orgId, tenantId) {
+  return request(() => cloudApi.post(`/organizations/${encodeURIComponent(orgId)}/members`, { tenantId }))
+}
+
+export async function endOrganizationMember(orgId, tenantId) {
+  return request(() => cloudApi.delete(`/organizations/${encodeURIComponent(orgId)}/members/${encodeURIComponent(tenantId)}`))
+}
+
+export async function getOrganizationRollup(orgId, query = {}) {
+  const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v != null && v !== '')).toString()
+  return request(() => cloudApi.get(`/organizations/${encodeURIComponent(orgId)}/rollup${qs ? `?${qs}` : ''}`))
+}
+
+export async function listMemberCohorts(orgId, tenantId) {
+  return request(() => cloudApi.get(`/organizations/${encodeURIComponent(orgId)}/tenants/${encodeURIComponent(tenantId)}/cohorts`))
+}
+
+export async function listMemberPlayers(orgId, tenantId) {
+  return request(() => cloudApi.get(`/organizations/${encodeURIComponent(orgId)}/tenants/${encodeURIComponent(tenantId)}/players`))
+}
+
+export async function setMemberCohortTrainees(orgId, tenantId, cohortId, traineeUserIds) {
+  return request(() => cloudApi.put(
+    `/organizations/${encodeURIComponent(orgId)}/tenants/${encodeURIComponent(tenantId)}/cohorts/${encodeURIComponent(cohortId)}/trainees`,
+    { traineeUserIds },
+  ))
+}
+
+/** The open customer's side: its organization, an invitation to accept, and the Player data grant. */
+export async function getOrganizationMembership() {
+  return request(() => cloudApi.get('/organization-membership'))
+}
+
+export async function acceptOrganizationMembership(orgId) {
+  return request(() => cloudApi.post('/organization-membership/accept', { orgId }))
+}
+
+export async function leaveOrganization(orgId) {
+  return request(() => cloudApi.post('/organization-membership/leave', { orgId }))
+}
+
+export async function setOrganizationPlayerData(granted) {
+  return request(() => cloudApi.put('/organization-membership/player-data', { granted }))
 }
 
 export async function listFeatureFlags() {

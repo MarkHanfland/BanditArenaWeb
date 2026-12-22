@@ -11,7 +11,7 @@ import { blockSummary, seatPlan } from './cohortRoster'
 const NEW = 'new'
 const same = (a, b) => a.length === b.length && a.every((id) => b.includes(id))
 
-function RosterEditor({ players, chosen, onChange }) {
+export function RosterEditor({ players, chosen, onChange }) {
   const [query, setQuery] = useState('')
   const shown = players.filter((player) => player.name.toLowerCase().includes(query.trim().toLowerCase()))
   const toggle = (userId) => onChange(chosen.includes(userId) ? chosen.filter((id) => id !== userId) : [...chosen, userId])

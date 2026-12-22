@@ -10,7 +10,7 @@ test('FR-SW-CLOUD-004: a lab machine starts an ordinary title the way a real one
 })
 
 test('a simulation title without a scene of its own runs Default', () => {
-  assert.deepEqual(bootstrapMediaForLocalSim(null, 'lab-sim', 'media-sim-deterministic'), {
+  assert.deepEqual(bootstrapMediaForLocalSim({ mediaId: 'media-lab-walk', testMedia: true }, 'lab-sim'), {
     testMedia: true,
     simulationMode: 'deterministic',
     deterministicConfig: 'Default',
@@ -34,7 +34,12 @@ test('a named simulation title keeps its scene', () => {
 
 test('a live-media profile is left alone', () => {
   assert.equal(
-    bootstrapMediaForLocalSim({ mediaId: 'media-sim-deterministic' }, 'venue-kinect'),
+    bootstrapMediaForLocalSim({ mediaId: 'media-lab-walk', testMedia: true }, 'venue-kinect'),
     null,
   )
+})
+
+test('G-199: a title is not a simulation title because of its id', () => {
+  assert.equal(bootstrapMediaForLocalSim({ mediaId: 'media-sim-deterministic', testMedia: false }, 'lab-sim'), null)
+  assert.equal(bootstrapMediaForLocalSim(null, 'lab-sim'), null)
 })
