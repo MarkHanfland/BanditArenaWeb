@@ -1021,10 +1021,11 @@ export default function ReservationsPage() {
     setWalkInOpen(true)
   }
 
-  // New Walk-in on the Venue Dashboard opens this form.
+  // New Walk-in on the Venue Dashboard opens this form, once the grid shows the venue's today. The page
+  // opens on the browser's day, which can differ from the venue's until its time zone is known.
   const gridReady = Boolean(grid)
   useEffect(() => {
-    if (!gridReady) return
+    if (!gridReady || !isToday) return
     try {
       if (window.sessionStorage.getItem('bandit.openWalkIn') !== '1') return
       window.sessionStorage.removeItem('bandit.openWalkIn')
@@ -1033,7 +1034,7 @@ export default function ReservationsPage() {
     }
     openWalkIn()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gridReady])
+  }, [gridReady, isToday])
 
   const canStart = (item) => {
     if (!item || item.status !== 'booked') return false

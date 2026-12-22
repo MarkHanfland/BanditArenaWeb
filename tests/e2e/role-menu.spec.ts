@@ -147,9 +147,9 @@ const roleCases: RoleCase[] = [
   },
   {
     roleId: 'orgAdmin',
-    expected: ['page-coming-soon'],
-    notBuilt: ['menu-organizations'],
-    notExpected: ['menu-dashboard', 'menu-users', 'menu-reservations', 'menu-billing', 'menu-fleet', 'menu-group-venue', 'menu-group-organization'],
+    expected: ['menu-organizations', 'menu-group-organization'],
+    notBuilt: [],
+    notExpected: ['menu-dashboard', 'menu-users', 'menu-reservations', 'menu-billing', 'menu-fleet', 'menu-group-venue', 'menu-accounts', 'page-coming-soon'],
   },
   {
     roleId: 'instructor',
