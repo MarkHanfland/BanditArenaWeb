@@ -56,6 +56,7 @@ const SERVICE_DESCRIPTIONS = {
   SafetyController: 'Enforces hardware safety gates and the E-stop latch.',
   MotorSimulator: 'Simulates motor behavior for local development and tests.',
   UserSimulator: 'Simulates rider tracking input for local development and tests.',
+  CameraSimulator: 'Simulates the Player skeleton so a machine runs without a camera.',
 }
 
 function ServicesTab({ live }) {

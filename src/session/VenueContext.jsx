@@ -5,6 +5,7 @@ import {
   forgetAccountVenues, getMyRoleBindings, getVenue, listOperators, listVenues, setActiveTenant, setAccountVenues,
 } from '../api/cloud'
 import { fleetVenueGated } from '../auth/rolePermissions'
+import { getSupportSession, subscribeSupportSession } from '../api/cloud/supportSession'
 import { TOKEN_REFRESHED } from '../auth/tokenRefreshed'
 import { isCloudDeployment } from '../config/runtime'
 import { hasUnsavedChanges, mayLeavePage } from './unsavedChanges'
@@ -103,6 +104,18 @@ export function VenueProvider({ children, username, groups = [], deviceOnline = 
 
   /** Reads the customers the caller can open. They are asked for outside any operator account. */
   const readCustomers = useCallback(async () => {
+    // G-157: a Support Agent holds no customer of their own. While their access is in use, the one
+    // customer it names is open, and its requests carry the access instead of a tenant header.
+    const support = getSupportSession()
+    if (support?.kind === 'support') {
+      const name = support.customerName || support.operatorId
+      return {
+        accounts: [{ operatorId: support.operatorId, name }],
+        customers: [{ customerId: `account:${support.operatorId}`, name, operatorId: support.operatorId, venues: [] }],
+        homeOperatorId: support.operatorId,
+        customerError: '',
+      }
+    }
     const [mine, listed] = await Promise.all([
       getMyRoleBindings({ tenant: null }),
       cloudAdmin ? listOperators({ tenant: null }) : null,
@@ -205,6 +218,22 @@ export function VenueProvider({ children, username, groups = [], deviceOnline = 
     else loadDevice()
     return () => { attempt.current += 1 }
   }, [cloud, loadDevice, openScope])
+
+  // G-157: starting or ending support access changes which customer is open.
+  useEffect(() => {
+    if (!cloud) return undefined
+    let kind = getSupportSession()?.kind || ''
+    let grant = getSupportSession()?.grantId || ''
+    return subscribeSupportSession((session) => {
+      const nextKind = session?.kind || ''
+      const nextGrant = session?.grantId || ''
+      if (nextKind === kind && nextGrant === grant) return
+      const touchesSupport = nextKind === 'support' || kind === 'support'
+      kind = nextKind
+      grant = nextGrant
+      if (touchesSupport) openScope({ reread: true })
+    })
+  }, [cloud, openScope])
 
   useEffect(() => {
     if (!cloud) return undefined

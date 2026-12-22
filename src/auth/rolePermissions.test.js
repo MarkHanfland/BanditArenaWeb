@@ -167,3 +167,15 @@ test('Fleet Administrator venue menus stay hidden until a venue is chosen', () =
   const withVenue = [...getAllowedMenuIds(as('bandit-fleet-admin'), { venueId: 'venue-demo-001' })]
   assert.ok(withVenue.includes('venue-configuration'))
 })
+test('G-157: a Support Agent using customer access also sees that customer\'s venue, machines and sessions', async () => {
+  const { startSupportAccess, endSupportSession } = await import('../api/cloud/supportSession.js')
+  const expiresAt = new Date(Date.now() + 3_600_000).toISOString()
+  startSupportAccess({ grantId: 'sag-1', tenantId: 'operator-a', ticketId: 'ticket-1', expiresAt })
+  try {
+    assert.deepEqual([...menus('bandit-support')].sort(), ['sessions', 'support', 'venue', 'venue-machines'])
+    assert.ok(!menus('bandit-front-desk').has('sessions'), 'only a Support Agent gains the pages')
+  } finally {
+    endSupportSession()
+  }
+  assert.deepEqual([...menus('bandit-support')], ['support'], 'ending the access takes the pages away')
+})

@@ -9,7 +9,10 @@ const SHOTS = process.env.DASHBOARD_SHOTS;
 /** Start a live run on its own new venue, and move it to a moment in its script. */
 async function simulate(page: Page, presetId: string, venueId: string, toSec: number) {
   await resetData();
-  const made = await staffCall('/venue-simulator/runs', { presetId, venueId, executionMode: 'live', clockMode: 'realtime', speed: 1 }, 'POST');
+  // The venue is open all day, so a booking made late in the evening is still for today.
+  const made = await staffCall('/venue-simulator/runs', {
+    presetId, venueId, executionMode: 'live', clockMode: 'realtime', speed: 1, config: { target: { openAllDay: true } },
+  }, 'POST');
   expect(made.status, JSON.stringify(made.body.error || '')).toBe(201);
   const { runId } = made.body.run;
   const jumped = await staffCall(`/venue-simulator/runs/${runId}/control`, { action: 'jump', toSec }, 'POST');

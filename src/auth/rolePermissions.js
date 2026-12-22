@@ -1,4 +1,5 @@
 import { isCloudDeployment } from '../config/runtime.js'
+import { getSupportSession } from '../api/cloud/supportSession.js'
 import {
   MENU_GROUP,
   MENU_LEAF_CATALOG,
@@ -48,6 +49,14 @@ const ORG_ADMIN_CLOUD = ['organizations']
 const INSTRUCTOR_CLOUD = ['venue', 'cohorts', 'sessions']
 // G-157: a Support Agent asks for and uses customer access on the Support page.
 const SUPPORT_CLOUD = ['support']
+// G-157, FR-SW-AUTH-017: while that access is in use, the customer's venues, machines and sessions,
+// read-only. The cloud refuses every change made under support access.
+export const SUPPORT_ACCESS_CLOUD = ['venue', 'venue-machines', 'sessions']
+
+/** True while a Support Agent's access to a customer is in use in this console. */
+export function supportAccessInUse(nowMs = Date.now()) {
+  return getSupportSession(nowMs)?.kind === 'support'
+}
 
 export const ROLE_PERMISSIONS = {
   [ROLE_OPERATOR]: ['venue', 'media'],
@@ -166,7 +175,11 @@ export function getAllowedMenuIds(user, options = {}) {
   const groups = extractGroupsFromUser(user)
   const roles = userRoles(user)
   const effective = roles.length ? roles : [deriveUserRole(user)]
-  const union = [...new Set(effective.flatMap((r) => ROLE_PERMISSIONS[r] || []))]
+  const supporting = effective.includes(ROLE_SUPPORT) && supportAccessInUse()
+  const union = [...new Set([
+    ...effective.flatMap((r) => ROLE_PERMISSIONS[r] || []),
+    ...(supporting ? SUPPORT_ACCESS_CLOUD : []),
+  ])]
   const gated = applyVenueScopeGate(union, groups, options.venueId)
   const leaves = new Map(MENU_LEAF_CATALOG.map((leaf) => [leaf.id, leaf]))
   const instructor = effective.includes(ROLE_INSTRUCTOR)

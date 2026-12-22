@@ -40,3 +40,34 @@ export function rollupRows(rollup) {
   if (rows.length) rows.push({ key: 'total', total: true, ...row('All members', rollup.total) })
   return rows
 }
+
+const amount = (value) => (value == null || !Number.isFinite(Number(value)) ? '—' : money(value))
+const day = (value) => (value ? String(value).slice(0, 10) : '—')
+const newestFirst = (key) => (a, b) => String(b?.[key] || '').localeCompare(String(a?.[key] || ''))
+
+/** A member's agreements, invoices and placement statements as table rows, newest first. */
+export function memberBillingRows({ agreements = [], invoices = [], statements = [] } = {}) {
+  return {
+    agreements: [...agreements].sort(newestFirst('termStart')).map((a) => ({
+      key: a.agreementId,
+      type: a.agreementType || '—',
+      status: a.status || '—',
+      term: `${day(a.termStart)} to ${a.termEnd ? day(a.termEnd) : 'open'}`,
+      machines: (a.deviceIds || []).length,
+    })),
+    invoices: [...invoices].sort(newestFirst('createdAt')).map((i) => ({
+      key: i.invoiceId,
+      id: i.invoiceId,
+      total: amount(i.totalUsd ?? i.amountDueUsd),
+      status: i.status || '—',
+      date: day(i.createdAt),
+    })),
+    statements: [...statements].sort(newestFirst('period')).map((s) => ({
+      key: s.statementId,
+      period: s.period || '—',
+      gross: amount(s.grossSum),
+      royalty: s.royalty == null ? '—' : `${amount(s.royalty)}${s.minimumApplied ? ' (minimum)' : ''}`,
+      status: s.status || '—',
+    })),
+  }
+}

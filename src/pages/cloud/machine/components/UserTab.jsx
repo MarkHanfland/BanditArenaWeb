@@ -36,20 +36,28 @@ function formatAbsoluteTime(value, timeZone) {
   }).format(new Date(parsed))
 }
 
-function formatDayPass(session, machine, timeZone) {
+/**
+ * SW-099, FR-SW-CLOUD-004. A live link needs no day pass. Otherwise show the pass the machine
+ * reported, and say so plainly when it reported none: never claim a link that is down.
+ */
+export function formatDayPass(session, machine, timeZone) {
   if (machine?.linkUp === true) return 'Cloud Connected (Live)'
   const expiry = session?.dayPassExpiresAt || session?.dayPassValidUntil || session?.dayPassUntil || ''
   if (expiry) {
     const timeLabel = formatVenueTime(expiry, timeZone)
-    if (timeLabel) return `Valid until ${timeLabel} (D13)`
-    return `Valid until ${formatAbsoluteTime(expiry, timeZone)} (D13)`
+    return `Valid until ${timeLabel || formatAbsoluteTime(expiry, timeZone)}`
   }
-  if (session?.dayPassValid === true) return 'Valid (D13)'
+  if (session?.dayPassValid === true) return 'Valid'
   if (session?.dayPassValid === false) return 'Expired'
-  return 'Cloud Connected (Live)'
+  return 'No day pass reported'
 }
 
-const SPEED_LIMIT_SOURCES = { machine: 'machine maximum', venue: 'venue setting', player: "Player's comfort limit" }
+const SPEED_LIMIT_SOURCES = {
+  machine: 'machine maximum',
+  model: 'model maximum',
+  venue: 'venue setting',
+  player: "Player's comfort limit",
+}
 
 /** FR-SW-CFG-012: the tread speed limit for this session, and the setting it came from. */
 export function speedLimitLabel(session) {
@@ -60,28 +68,28 @@ export function speedLimitLabel(session) {
   return `${mps.toFixed(1)} m/s (${mph} mph)${source ? ` · ${source}` : ''}`
 }
 
-function formatSupervision(session) {
-  if (session?.soloMode === true || session?.soloModeEnabled === true || session?.supervision === 'solo' || session?.supervised === 'solo') {
+/**
+ * SW-099, FR-SW-SAFE-011. The machine reports the adult who started the session from the console;
+ * the cloud session keeps the same name. Solo mode is shown only when the session says so.
+ */
+export function formatSupervision(session, cloudSession = null) {
+  if (session?.soloMode === true || session?.soloModeEnabled === true || session?.supervision === 'solo') {
     return 'Solo Mode Enabled'
   }
-  const supervisor = session?.supervisedBy
-    || session?.supervisorName
-    || session?.supervisionName
-    || session?.secondAdultName
-    || ''
-  if (supervisor) return `Supervised by ${supervisor} (D2)`
-  if (session?.supervision || session?.supervised) return reported(session.supervision || session.supervised)
-  return 'Solo Mode Enabled'
+  const supervisor = session?.supervisedBy || cloudSession?.supervisedBy || ''
+  if (supervisor) return `Supervised by ${supervisor}`
+  if (session?.active !== true) return 'No session'
+  return 'Not reported'
 }
 
-function modeFacts(profile, machine) {
+function modeFacts(profile, machine, cloudSession = null) {
   const session = machine?.playerSession && typeof machine.playerSession === 'object' ? machine.playerSession : {}
   const name = session.displayName || machine?.playerName || ''
   const title = session.mediaId || session.titleName || ''
   if (profile === 'home') {
     return [
       ['Household member', name],
-      ['Supervision', formatSupervision(session)],
+      ['Supervision', formatSupervision(session, cloudSession)],
       ['Day pass', formatDayPass(session, machine, machine?.timezone)],
     ]
   }
@@ -108,7 +116,9 @@ function modeFacts(profile, machine) {
   return [
     ['Reservation', session.reservationId || session.slotId],
     ['Group', session.groupId || session.groupBookingId || 'Solo'],
-    ['Check-in', session.checkedIn],
+    ['Check-in', session.checkedInAt || cloudSession?.checkInTime
+      ? formatAbsoluteTime(session.checkedInAt || cloudSession.checkInTime, machine?.timezone)
+      : ''],
     ['Title', title],
     ['Title started', session.titleStartedAt || session.startedAt],
     ['Title stopped', session.titleStoppedAt],
@@ -226,7 +236,7 @@ function UserTab({ live }) {
   // Hooks must run every render — never after the loading / offline early returns (React #310).
   const statusInfo = UserStatusMap[userState?.userStatus] || UserStatusMap[4]
   const machineWithZone = machine ? { ...machine, timezone: timeZone } : null
-  const facts = modeFacts(profile, machineWithZone)
+  const facts = modeFacts(profile, machineWithZone, cloudSession)
   const leftCardTitle = profile === 'home'
     ? 'Household'
     : profile === 'theme_park'

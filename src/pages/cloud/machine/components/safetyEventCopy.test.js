@@ -26,3 +26,9 @@ test('event type labels stay key-driven for future localization', () => {
   assert.equal(eventTypeLabel({ eventType: 'TREAD_EXIT' }), 'Tread Exit')
   assert.equal(eventTypeLabel({ eventType: 'LOW_CONFIDENCE' }), 'Low Confidence')
 })
+
+test('SW-101: a cloud latch reads with the cause the machine sent', () => {
+  assert.equal(messageLabel({ eventType: 'SAFETY_STOP', triggerCause: 'FALL_DETECTED' }), 'Safety stop latched - Fall detected')
+  assert.equal(triggerLabel({ eventType: 'SAFETY_STOP', triggerCause: 'REMOTE_OPERATOR_STOP' }), 'Remote operator stop')
+  assert.equal(triggerLabel({ eventType: 'SAFETY_STOP', triggerCause: 'TIMING_BUDGET_EXCEEDED' }), 'Safety check ran too slowly')
+})

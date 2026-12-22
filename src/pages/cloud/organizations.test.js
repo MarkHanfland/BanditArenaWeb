@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { canManageRosters, memberStatusLabel, rollupRows, rosterPlayers } from './organizations.js'
+import { canManageRosters, memberBillingRows, memberStatusLabel, rollupRows, rosterPlayers } from './organizations.js'
 
 test('G-94: a member customer says where its link stands', () => {
   assert.equal(memberStatusLabel('pending'), 'Waiting for the customer to accept')
@@ -40,4 +40,24 @@ test('G-94: the roll-up shows each member and then the total', () => {
   assert.equal(rows[1].total, true)
   assert.equal(rows[1].invoicedAmount, '$120.50')
   assert.deepEqual(rollupRows({ tenants: [], total: {} }), [])
+})
+
+test('G-94: a member\'s agreements, invoices and statements show newest first', () => {
+  const rows = memberBillingRows({
+    agreements: [
+      { agreementId: 'a1', agreementType: 'lease', status: 'active', termStart: '2026-01-01T00:00:00Z', deviceIds: ['m1', 'm2'] },
+      { agreementId: 'a2', agreementType: 'placement', status: 'active', termStart: '2026-06-01', termEnd: '2027-06-01' },
+    ],
+    invoices: [
+      { invoiceId: 'inv-1', totalUsd: 120, status: 'paid', createdAt: '2026-11-01T10:00:00Z' },
+      { invoiceId: 'inv-2', amountDueUsd: 50, createdAt: '2026-12-01' },
+    ],
+    statements: [{ statementId: 's1', period: '2026-11', grossSum: 1000, royalty: 300, minimumApplied: true, status: 'closed' }],
+  })
+  assert.deepEqual(rows.agreements.map((a) => a.key), ['a2', 'a1'])
+  assert.equal(rows.agreements[1].term, '2026-01-01 to open')
+  assert.equal(rows.agreements[1].machines, 2)
+  assert.deepEqual(rows.invoices.map((i) => [i.id, i.total, i.status]), [['inv-2', '$50.00', '—'], ['inv-1', '$120.00', 'paid']])
+  assert.equal(rows.statements[0].royalty, '$300.00 (minimum)')
+  assert.deepEqual(memberBillingRows(), { agreements: [], invoices: [], statements: [] })
 })

@@ -1751,6 +1751,19 @@ export async function listMemberPlayers(orgId, tenantId) {
   return request(() => cloudApi.get(`/organizations/${encodeURIComponent(orgId)}/tenants/${encodeURIComponent(tenantId)}/players`))
 }
 
+/** A member customer's agreements, invoices and placement statements; each read is audited in the member. */
+export async function listMemberAgreements(orgId, tenantId) {
+  return request(() => cloudApi.get(`/organizations/${encodeURIComponent(orgId)}/tenants/${encodeURIComponent(tenantId)}/agreements`))
+}
+
+export async function listMemberInvoices(orgId, tenantId) {
+  return request(() => cloudApi.get(`/organizations/${encodeURIComponent(orgId)}/tenants/${encodeURIComponent(tenantId)}/invoices`))
+}
+
+export async function listMemberStatements(orgId, tenantId) {
+  return request(() => cloudApi.get(`/organizations/${encodeURIComponent(orgId)}/tenants/${encodeURIComponent(tenantId)}/placement-statements`))
+}
+
 export async function setMemberCohortTrainees(orgId, tenantId, cohortId, traineeUserIds) {
   return request(() => cloudApi.put(
     `/organizations/${encodeURIComponent(orgId)}/tenants/${encodeURIComponent(tenantId)}/cohorts/${encodeURIComponent(cohortId)}/trainees`,

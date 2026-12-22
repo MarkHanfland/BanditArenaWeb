@@ -8,11 +8,12 @@ import { useAuth } from '../../auth/useAuth'
 import { cloudCapabilities, extractGroupsFromUser } from '../../auth/rolePermissions'
 import {
   acceptOrganizationMembership, createOrganization, endOrganizationMember, getOrganization, getOrganizationMembership,
-  getOrganizationRollup, grantOrganizationAdmin, leaveOrganization, listMemberCohorts, listMemberPlayers, listOrganizations,
+  getOrganizationRollup, grantOrganizationAdmin, leaveOrganization, listMemberAgreements, listMemberCohorts, listMemberInvoices,
+  listMemberPlayers, listMemberStatements, listOrganizations,
   proposeOrganizationMember, revokeOrganizationAdmin, setMemberCohortTrainees, setOrganizationPlayerData,
 } from '../../api/cloud'
 import { RosterEditor } from './CohortManager'
-import { canManageRosters, memberStatusLabel, rollupRows, rosterPlayers } from './organizations'
+import { canManageRosters, memberBillingRows, memberStatusLabel, rollupRows, rosterPlayers } from './organizations'
 
 const BUTTON = { minHeight: 44 }
 
@@ -136,6 +137,65 @@ function MemberCohorts({ org, member }) {
   )
 }
 
+function BillingTable({ title, columns, rows, empty, testId }) {
+  return (
+    <Box>
+      <Typography variant="subtitle2">{title}</Typography>
+      {rows.length ? (
+        <Table size="small" data-testid={testId}>
+          <TableHead>
+            <TableRow>{columns.map(([, label, align]) => <TableCell key={label} align={align}>{label}</TableCell>)}</TableRow>
+          </TableHead>
+          <TableBody>
+            {rows.map((row) => (
+              <TableRow key={row.key}>
+                {columns.map(([field, label, align]) => <TableCell key={label} align={align}>{row[field]}</TableCell>)}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      ) : <Typography variant="body2" color="text.secondary">{empty}</Typography>}
+    </Box>
+  )
+}
+
+/** G-94: a member customer's agreements, invoices and placement statements, read-only; each read is audited in the member. */
+function MemberBilling({ orgId, member }) {
+  const [rows, setRows] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let live = true
+    Promise.all([
+      listMemberAgreements(orgId, member.tenantId),
+      listMemberInvoices(orgId, member.tenantId),
+      listMemberStatements(orgId, member.tenantId),
+    ]).then(([a, i, s]) => {
+      if (!live) return
+      setError(a.error || i.error || s.error || '')
+      setRows(memberBillingRows({ agreements: a.data?.agreements, invoices: i.data?.invoices, statements: s.data?.statements }))
+    })
+    return () => { live = false }
+  }, [orgId, member.tenantId])
+  if (rows === null) return <CircularProgress size={20} aria-label="Loading billing" />
+  return (
+    <Stack spacing={1.5} data-testid={`org-billing-${member.tenantId}`}>
+      {error ? <Alert severity="error">{error}</Alert> : null}
+      <BillingTable
+        title="Agreements" testId="org-billing-agreements" rows={rows.agreements} empty="No agreements."
+        columns={[['type', 'Type'], ['status', 'Status'], ['term', 'Term'], ['machines', 'Machines', 'right']]}
+      />
+      <BillingTable
+        title="Invoices" testId="org-billing-invoices" rows={rows.invoices} empty="No invoices."
+        columns={[['id', 'Invoice'], ['date', 'Date'], ['status', 'Status'], ['total', 'Total', 'right']]}
+      />
+      <BillingTable
+        title="Placement statements" testId="org-billing-statements" rows={rows.statements} empty="No placement statements."
+        columns={[['period', 'Period'], ['status', 'Status'], ['gross', 'Gross', 'right'], ['royalty', 'Royalty', 'right']]}
+      />
+    </Stack>
+  )
+}
+
 function OrganizationDetail({ orgId, cloudAdmin }) {
   const [detail, setDetail] = useState(null)
   const [rollup, setRollup] = useState(null)
@@ -144,6 +204,7 @@ function OrganizationDetail({ orgId, cloudAdmin }) {
   const [tenantId, setTenantId] = useState('')
   const [principal, setPrincipal] = useState('')
   const [openMember, setOpenMember] = useState('')
+  const [billingMember, setBillingMember] = useState('')
 
   const load = useCallback(async () => {
     const [d, r] = await Promise.all([getOrganization(orgId), getOrganizationRollup(orgId)])
@@ -219,6 +280,14 @@ function OrganizationDetail({ orgId, cloudAdmin }) {
                   {openMember === member.tenantId ? 'Hide cohorts' : 'Cohorts'}
                 </Button>
               ) : null}
+              {member.status === 'active' ? (
+                <Button
+                  onClick={() => setBillingMember(billingMember === member.tenantId ? '' : member.tenantId)}
+                  data-testid={`org-billing-toggle-${member.tenantId}`} sx={BUTTON}
+                >
+                  {billingMember === member.tenantId ? 'Hide billing' : 'Billing'}
+                </Button>
+              ) : null}
               {cloudAdmin && member.status !== 'ended' ? (
                 <Button color="error" disabled={busy} onClick={() => run(() => endOrganizationMember(orgId, member.tenantId))} data-testid={`org-end-${member.tenantId}`} sx={BUTTON}>
                   End link
@@ -227,6 +296,7 @@ function OrganizationDetail({ orgId, cloudAdmin }) {
             </Stack>
           </Stack>
           {openMember === member.tenantId ? <Box sx={{ mt: 1 }}><MemberCohorts org={{ orgId }} member={member} /></Box> : null}
+          {billingMember === member.tenantId ? <Box sx={{ mt: 1 }}><MemberBilling orgId={orgId} member={member} /></Box> : null}
         </Box>
       ))}
 

@@ -31,6 +31,7 @@ import StopCircleIcon from '@mui/icons-material/StopCircle'
 import PlayCircleFilledWhiteIcon from '@mui/icons-material/PlayCircleFilledWhite'
 import PageErrorBanner from './components/PageErrorBanner'
 import SupportSessionBanner from './components/SupportSessionBanner'
+import { getSupportSession, subscribeSupportSession } from './api/cloud/supportSession'
 import { clearPageError } from './pageError'
 import { mayLeavePage } from './session/unsavedChanges'
 import GroupIcon from '@mui/icons-material/Group'
@@ -439,6 +440,10 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
     }
   }, [menuPolicyProfile, menuVenueId])
 
+  // G-157: a Support Agent's menu gains the customer's read-only pages while access is in use.
+  const [supportKind, setSupportKind] = useState(() => getSupportSession()?.kind || '')
+  useEffect(() => subscribeSupportSession((session) => setSupportKind(session?.kind || '')), [])
+
   const visibleMenuGroups = useMemo(() => {
     const keepOrgFleet = user ? keepOrgFleetOnHome(user) : false
     const groups = buildMenuGroups(ITEMS_BY_ID, {
@@ -461,7 +466,7 @@ function DashboardView({ deviceOnline, activeTab, setActiveTab, inviteToken, onI
         icon: homeMenuIcon(item.id) || item.icon,
       })),
     }))
-  }, [user, menuVenueId, menuPolicyProfile, menuMachineCount, menuHasRide])
+  }, [user, menuVenueId, menuPolicyProfile, menuMachineCount, menuHasRide, supportKind])
 
   useEffect(() => {
     if (menuPolicyProfile !== 'home') return

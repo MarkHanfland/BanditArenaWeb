@@ -20,6 +20,7 @@ export const DEFAULT_SAFETY_EVENT_COPY = {
   'safety.trigger.emergency_stop_pressed': 'Emergency stop pressed',
   'safety.trigger.sensor_or_service_failure': 'Critical sensor or service failure',
   'safety.trigger.tread_exit': 'Tread exit',
+  'safety.trigger.timing_budget_exceeded': 'Safety check ran too slowly',
   'safety.trigger.recovery': 'Recovery confirmed',
 }
 
@@ -79,6 +80,7 @@ export function normalizeSafetyTriggerKey(event) {
     return 'safety.trigger.sensor_or_service_failure'
   }
   if (eventType === 'TREAD_EXIT' || raw.includes('TREAD_EXIT')) return 'safety.trigger.tread_exit'
+  if (eventType === 'TIMING_BUDGET_EXCEEDED' || raw.includes('TIMING_BUDGET_EXCEEDED')) return 'safety.trigger.timing_budget_exceeded'
   if (eventType === 'RECOVERY' || raw.includes('RECOVERY')) return 'safety.trigger.recovery'
   return ''
 }
