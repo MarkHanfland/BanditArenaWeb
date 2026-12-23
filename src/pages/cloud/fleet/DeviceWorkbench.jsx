@@ -33,11 +33,17 @@ import {
   listDeviceMaintenance,
   listDiagnosticCommands,
   listSupportTickets,
+  patchDeviceInventoryItem,
   queueDiagnosticCommand,
+  queueDeviceRollback,
+  setDeviceUpdateChannel,
   transferDevice,
 } from '../../../api/cloud'
+import { useAuth } from '../../../auth/useAuth'
+import { cloudCapabilities } from '../../../auth/rolePermissions'
 import MachineGlbViewer from '../../../components/cloud/MachineGlbViewer'
 import EmergencyPatchDialog from './EmergencyPatchDialog'
+import { INVENTORY_STATUSES, inventoryLineChange } from './fleetSettings'
 
 function inferProductId(device) {
   const value = String(device?.productId || device?.banditProductId || device?.model || '')
@@ -114,6 +120,16 @@ export default function DeviceWorkbench({
   const [ticketSubject, setTicketSubject] = useState('')
   const [modelGlbUrl, setModelGlbUrl] = useState(null)
   const [patchOpen, setPatchOpen] = useState(false)
+  // G-220: an inventory line being edited (serial, configuration value, status).
+  const [lineEdit, setLineEdit] = useState(null)
+  // G-220: a Fleet Administrator changes the release channel and queues a rollback here.
+  const { user } = useAuth()
+  const fleetAdmin = cloudCapabilities(user).fleetAdmin
+  const [channel, setChannel] = useState(device?.updateChannel || 'stable')
+  const [rollbackVersion, setRollbackVersion] = useState('')
+  useEffect(() => {
+    setChannel(device?.updateChannel || 'stable')
+  }, [device?.instanceId, device?.updateChannel])
 
   useEffect(() => {
     setTab(TAB_IDS.includes(initialTab) ? initialTab : 'overview')
@@ -152,6 +168,24 @@ export default function DeviceWorkbench({
   }
 
   const fin = device.financials || {}
+
+  const handleChannel = async () => {
+    const { error } = await setDeviceUpdateChannel(device.instanceId, channel)
+    onMessage?.(error || `${device.instanceId} now follows ${channel}`, error ? 'error' : 'success')
+    if (!error) {
+      onRefresh?.()
+      loadSideData()
+    }
+  }
+
+  const handleRollback = async () => {
+    const { data, error } = await queueDeviceRollback(device.instanceId, rollbackVersion.trim())
+    onMessage?.(error || `Rollback to ${data?.rollbackTargetVersion || 'the previous version'} queued`, error ? 'error' : 'success')
+    if (!error) {
+      setRollbackVersion('')
+      onRefresh?.()
+    }
+  }
 
   const handleActivate = async () => {
     const { error } = await activateDevice(device.instanceId, {})
@@ -199,6 +233,20 @@ export default function DeviceWorkbench({
     setMaintOpen(false)
     onMessage?.(`Recorded ${data?.record?.maintenanceId || 'maintenance'}`, 'success')
     await loadSideData()
+  }
+
+  const saveLine = async (item) => {
+    const { body, error } = inventoryLineChange(item, lineEdit)
+    if (error) {
+      onMessage?.(error, 'error')
+      return
+    }
+    const result = await patchDeviceInventoryItem(device.instanceId, item.componentId, body)
+    onMessage?.(result.error || `${item.name || item.componentId} updated`, result.error ? 'error' : 'success')
+    if (!result.error) {
+      setLineEdit(null)
+      await loadSideData()
+    }
   }
 
   const handleQueueDiag = async () => {
@@ -283,6 +331,13 @@ export default function DeviceWorkbench({
             />
             <Metric label="Utilization 30d" value={`${fin.utilizationPct ?? '—'}%`} />
           </Stack>
+          {Array.isArray(device.optionMismatch) && device.optionMismatch.length > 0 && (
+            <Alert severity="warning" data-testid="fleet-option-mismatch">
+              The machine reports different hardware from its device record:{' '}
+              {device.optionMismatch.map((m) => `${m.option} recorded ${m.recorded}, machine ${m.reported}`).join('; ')}.
+              The machine keeps its own setting. Correct its configuration, or the device option.
+            </Alert>
+          )}
           <MachineGlbViewer src={modelGlbUrl} label={device.model === 'BanditArena-Alpha' ? 'BanditArena-Core' : (device.model || device.instanceId)} />
           <Alert severity="info" variant="outlined">
             Geolocation uses the venue registry pin today. Heartbeat can later attach{' '}
@@ -349,6 +404,23 @@ export default function DeviceWorkbench({
           >
             Emergency patch this device
           </Button>
+          {fleetAdmin && (
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }} sx={{ pt: 1 }}>
+              <TextField select size="small" label="Release channel" value={channel} onChange={(e) => setChannel(e.target.value)}
+                sx={{ minWidth: 180 }} inputProps={{ 'data-testid': 'update-channel-select' }}>
+                {['stable', 'beta', 'lts'].map((value) => <MenuItem key={value} value={value}>{value}</MenuItem>)}
+              </TextField>
+              <Button variant="outlined" disabled={channel === (device.updateChannel || 'stable')} onClick={handleChannel}
+                data-testid="update-channel-save">
+                Set channel
+              </Button>
+              <TextField size="small" label="Roll back to version" placeholder="previous version" value={rollbackVersion}
+                onChange={(e) => setRollbackVersion(e.target.value)} />
+              <Button variant="outlined" color="warning" onClick={handleRollback} data-testid="queue-rollback">
+                Queue rollback
+              </Button>
+            </Stack>
+          )}
         </Stack>
       )}
 
@@ -369,26 +441,60 @@ export default function DeviceWorkbench({
                 <TableCell>Component</TableCell>
                 <TableCell>Serial / value</TableCell>
                 <TableCell>Status</TableCell>
+                <TableCell />
               </TableRow>
             </TableHead>
             <TableBody>
               {inventory.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={4}>
+                  <TableCell colSpan={5}>
                     <Typography color="text.secondary">
                       No inventory from API — demo device may not be provisioned for this Operator yet.
                     </Typography>
                   </TableCell>
                 </TableRow>
               )}
-              {inventory.map((item) => (
+              {inventory.map((item) => (lineEdit?.componentId === item.componentId ? (
+                <TableRow key={item.componentId} data-testid={`inventory-line-edit-${item.componentId}`}>
+                  <TableCell>{item.category}</TableCell>
+                  <TableCell>{item.name}</TableCell>
+                  <TableCell>
+                    <Stack spacing={1}>
+                      <TextField size="small" label="Serial" value={lineEdit.serialNumber}
+                        onChange={(e) => setLineEdit({ ...lineEdit, serialNumber: e.target.value })} />
+                      <TextField size="small" label="Value" value={lineEdit.configValue}
+                        onChange={(e) => setLineEdit({ ...lineEdit, configValue: e.target.value })} />
+                    </Stack>
+                  </TableCell>
+                  <TableCell>
+                    <TextField select size="small" value={lineEdit.status} onChange={(e) => setLineEdit({ ...lineEdit, status: e.target.value })}>
+                      {[...new Set([...INVENTORY_STATUSES, item.status].filter(Boolean))].map((value) => (
+                        <MenuItem key={value} value={value}>{value}</MenuItem>
+                      ))}
+                    </TextField>
+                  </TableCell>
+                  <TableCell>
+                    <Button size="small" variant="outlined" onClick={() => saveLine(item)}>Save</Button>
+                    <Button size="small" onClick={() => setLineEdit(null)}>Cancel</Button>
+                  </TableCell>
+                </TableRow>
+              ) : (
                 <TableRow key={item.componentId}>
                   <TableCell>{item.category}</TableCell>
                   <TableCell>{item.name}</TableCell>
                   <TableCell>{item.serialNumber || item.configValue || '—'}</TableCell>
                   <TableCell>{item.status}</TableCell>
+                  <TableCell>
+                    {fleetAdmin && (
+                      <Button size="small" data-testid={`inventory-line-${item.componentId}`}
+                        onClick={() => setLineEdit({ componentId: item.componentId, serialNumber: item.serialNumber || '',
+                          configValue: item.configValue || '', status: item.status || 'installed' })}>
+                        Edit
+                      </Button>
+                    )}
+                  </TableCell>
                 </TableRow>
-              ))}
+              )))}
             </TableBody>
           </Table>
           <Typography variant="subtitle1" fontWeight={700}>

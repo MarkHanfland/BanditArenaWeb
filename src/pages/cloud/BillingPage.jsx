@@ -48,6 +48,7 @@ import {
 import { useAuth } from '../../auth/useAuth'
 import { cloudCapabilities } from '../../auth/rolePermissions'
 import RoyaltiesPanel from './RoyaltiesPanel'
+import AgreementsPanel from './AgreementsPanel'
 
 function licenseColor(status) {
   if (status === 'active') return 'success'
@@ -90,6 +91,8 @@ function visibleTabs(caps) {
     // not on Bandit's price list. Internal Models & BOM stays with Bandit staff.
     { value: 'invoices', label: 'Invoices', show: tenant },
     { value: 'royalties', label: 'Royalties & Usage', show: caps.cloudAdmin || caps.accountOwner || caps.billingAdmin },
+    // G-233: agreements and placement statements; the customer reads theirs, a Cloud Administrator manages them.
+    { value: 'agreements', label: 'Agreements', show: caps.cloudAdmin || caps.billingAdmin },
     { value: 'offerings', label: tenant ? 'Order from Bandit' : 'Offerings', show: true },
     { value: 'quotes', label: 'Quotes', show: caps.venueAdmin },
     { value: 'models', label: 'Models & BOM', show: !tenant },
@@ -348,6 +351,7 @@ export default function BillingPage() {
       </Tabs>
 
       {tab === 'royalties' && <RoyaltiesPanel active={tab === 'royalties'} />}
+      {tab === 'agreements' && <AgreementsPanel caps={caps} active={tab === 'agreements'} />}
 
       {!loading && tab === 'invoices' && (
         <Stack spacing={2}>

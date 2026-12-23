@@ -35,7 +35,22 @@ const SECTION_FIELDS = {
   cancellations: ['playerCancelUntil', 'individualHoldHours', 'groupLateHours', 'groupAcceptHours'],
   ride: ['targetCycleSeconds', 'targetTurnoverSeconds', 'boardingTimeoutSeconds', 'maxAdhocGroupSize'],
   safety: ['safetyStopReset', 'safetyStopResetHoldSeconds', 'maxPlayerSpeedMps'],
+  group: ['groupTransport'],
 }
+
+/** G-241 / FR-SW-PLAY-011: how a group's machines reach the host's title. */
+export const GROUP_TRANSPORTS = [
+  {
+    value: 'auto',
+    label: 'Direct on the venue network',
+    description: 'Member machines connect straight to the host on the venue network. Use this when the machines can reach each other.',
+  },
+  {
+    value: 'relay_only',
+    label: 'Through a relay only',
+    description: 'For a network that keeps machines apart. Group titles cannot connect until a relay is provided.',
+  },
+]
 
 /** The sections one venue has. A ride section also shows where a single machine runs as a ride. */
 export function sectionsFor(profile, { rides = 0 } = {}) {
@@ -45,6 +60,7 @@ export function sectionsFor(profile, { rides = 0 } = {}) {
   const hours = { id: 'hours', label: 'Hours' }
   if (profile === 'home') return [type, { id: 'home', label: 'Solo mode' }, safety]
   if (profile === 'theme_park') return [type, hours, ride, safety]
+  const group = { id: 'group', label: 'Group play' }
   return [
     type,
     hours,
@@ -52,6 +68,7 @@ export function sectionsFor(profile, { rides = 0 } = {}) {
     { id: 'cancellations', label: 'Cancellations' },
     { id: 'schedule', label: 'Booking system' },
     ...(rides ? [ride] : []),
+    group,
     safety,
   ]
 }
@@ -100,6 +117,7 @@ export function settingsForm(venue) {
     mediaLibraryPricingMode: venue?.mediaLibraryPricingMode === 'per_title' ? 'per_title' : 'flat_slot',
     ...cancellationFormFromVenue(venue),
     ...safetyFormFromVenue(venue),
+    groupTransport: venue?.groupTransport === 'relay_only' ? 'relay_only' : 'auto',
   }
 }
 

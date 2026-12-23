@@ -17,9 +17,11 @@ import {
 import PageScaffold from '../../components/shared/PageScaffold'
 import { useAuth } from '../../auth/useAuth'
 import { cloudCapabilities, extractGroupsFromUser } from '../../auth/rolePermissions'
-import { createSupportTicket, listSupportTickets } from '../../api/cloud'
+import { createSupportTicket, listSupportTickets, patchSupportTicket } from '../../api/cloud'
 import { getSupportSession, subscribeSupportSession } from '../../api/cloud/supportSession'
 import SupportAccessPanel from './support/SupportAccessPanel'
+import FieldServiceWork from './support/FieldServiceWork'
+import { nextStatuses, statusLabel } from './support/fieldService'
 
 const STATUSES = ['', 'open', 'in_progress', 'waiting', 'resolved', 'closed']
 
@@ -76,6 +78,24 @@ export default function SupportPage() {
   useEffect(() => {
     load()
   }, [load])
+
+  // G-220: a technician moves a ticket on, with an optional comment kept on the ticket.
+  const stepTicket = async (ticket, nextStatus) => {
+    const comment = window.prompt(`${statusLabel(nextStatus)}: comment (optional)`, '')
+    if (comment === null) return
+    setBusy(true)
+    const result = await patchSupportTicket(ticket.ticketId, {
+      status: nextStatus,
+      ...(comment.trim() ? { comment: comment.trim() } : {}),
+    })
+    setBusy(false)
+    if (result.error) {
+      setError(result.error)
+      return
+    }
+    setActionMessage(`Ticket ${ticket.ticketId}: ${statusLabel(nextStatus)}.`)
+    await load()
+  }
 
   const openTicket = async () => {
     if (!form.subject.trim()) return
@@ -183,6 +203,7 @@ export default function SupportPage() {
                 <TableCell>Treadmill</TableCell>
                 <TableCell>Status</TableCell>
                 <TableCell>Id</TableCell>
+                {canManage && <TableCell align="right" />}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -195,11 +216,30 @@ export default function SupportPage() {
                     <Chip size="small" color={statusColor(row.status)} label={row.status || 'open'} />
                   </TableCell>
                   <TableCell>{row.ticketId}</TableCell>
+                  {canManage && (
+                    <TableCell align="right">
+                      <Stack direction="row" spacing={1} justifyContent="flex-end">
+                        {nextStatuses('ticket', row.status || 'open').map((next) => (
+                          <Button key={next} size="small" disabled={busy} onClick={() => stepTicket(row, next)}
+                            data-testid={`ticket-${row.ticketId}-${next}`}>
+                            {statusLabel(next)}
+                          </Button>
+                        ))}
+                      </Stack>
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
           </Table>
         )}
+
+        {canManage ? (
+          <>
+            <Typography variant="h6" sx={{ pt: 2 }}>Field service</Typography>
+            <FieldServiceWork />
+          </>
+        ) : null}
       </Stack>
     </PageScaffold>
   )

@@ -61,7 +61,8 @@ export function supportAccessInUse(nowMs = Date.now()) {
 export const ROLE_PERMISSIONS = {
   [ROLE_OPERATOR]: ['venue', 'media'],
   [ROLE_TECHNICIAN]: [...TECHNICIAN_CLOUD],
-  [ROLE_VENUE_ADMIN]: [...VENUE_CLOUD, 'staff'],
+  // G-235: a Venue Administrator reads their venue's figures on Usage Analytics.
+  [ROLE_VENUE_ADMIN]: [...VENUE_CLOUD, 'staff', 'usage'],
   [ROLE_FLEET_ADMIN]: [...FLEET_ADMIN_CLOUD],
   [ROLE_CLOUD_ADMIN]: [...CLOUD_ADMIN_CLOUD],
   [ROLE_DEVELOPER]: DEVELOPER_CLOUD,

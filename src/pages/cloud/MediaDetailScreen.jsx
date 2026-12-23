@@ -30,6 +30,7 @@ import {
   sessionLengthsLabel,
   versionLabel,
 } from '../../components/shared/mediaPresentation'
+import { isMultiplayer, multiplayerProfileRows } from './multiplayerProfileView'
 
 const TEAL = '#00d4aa'
 const MUTED = '#9aa0a6'
@@ -437,6 +438,29 @@ export default function MediaDetailScreen({
                   <SpecRow key={row.label} label={row.label} value={row.value} />
                 ))}
               </Box>
+
+              {isMultiplayer(media) && multiplayerProfileRows(media.multiplayerProfile).length ? (
+                <Box
+                  sx={{
+                    p: { xs: 1.5, md: 2 },
+                    borderRadius: 2,
+                    bgcolor: PANEL,
+                    border: '1px solid rgba(255,255,255,0.06)',
+                  }}
+                  data-testid={`${testIdPrefix}-group-play`}
+                >
+                  <Typography variant="overline" sx={{ color: MUTED, letterSpacing: 1.2, fontWeight: 700 }}>
+                    Group play
+                  </Typography>
+                  <Divider sx={{ borderColor: 'rgba(255,255,255,0.08)', mb: 0.5, mt: 0.75 }} />
+                  {multiplayerProfileRows(media.multiplayerProfile).map((row) => (
+                    <SpecRow key={row.label} label={row.label} value={row.value} />
+                  ))}
+                  <Typography variant="caption" sx={{ color: MUTED, display: 'block', mt: 1 }}>
+                    Set by the title's package; it changes only with a new version.
+                  </Typography>
+                </Box>
+              ) : null}
 
               <Button
                 variant="contained"

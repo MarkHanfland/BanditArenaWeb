@@ -16,6 +16,7 @@ import {
   sectionsFor, settingsForm, withoutSection,
 } from './settings/venueSettingsForm'
 import { HOLD_SECONDS, SAFETY_STOP_RESET_RULES } from './venueSafety'
+import { GROUP_TRANSPORTS } from './settings/venueSettingsForm'
 import { PLAYER_CANCEL_RULES, lateCostText } from './venueCancellation'
 
 const COLLECTION_RULES = [
@@ -397,6 +398,15 @@ export default function VenueConfigurationPage() {
                     With a day pass, the machine can start without internet until midnight. It gets a new one each day that it is online.
                   </Typography>
                 </Box>
+              </Section>
+            ) : null}
+
+            {open === 'group' ? (
+              <Section title="Group play" intro="Applies to group sessions that start after the change." save={footer}>
+                <Choice label="How member machines reach the host" options={GROUP_TRANSPORTS} value={form.groupTransport} disabled={off} onChange={(groupTransport) => set({ groupTransport })} testId="venue-configuration-group-transport" />
+                <Typography variant="body2" color="text.secondary" data-testid="venue-configuration-group-help">
+                  No relay is provided yet, so a venue set to relay only cannot run group titles.
+                </Typography>
               </Section>
             ) : null}
 

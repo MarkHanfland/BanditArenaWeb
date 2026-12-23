@@ -6,6 +6,7 @@ import {
   CircularProgress,
   LinearProgress,
   Stack,
+  Tooltip,
   Typography,
 } from '@mui/material'
 import PageScaffold from '../../components/shared/PageScaffold'
@@ -21,6 +22,88 @@ import {
   sendNotification,
 } from '../../api/cloud'
 import { analyticsFleetComparison } from '../../data/fleetDemoCatalog'
+import { useVenue } from '../../session/VenueContext'
+import { FIGURE_PERIODS, figuresCsvName, periodRange, venueFigureCards } from './venueFigures'
+
+/** G-235 / FR-SW-SVC-042: the open venue's business figures, each with its definition on hover, and a CSV export. */
+function VenueFigures({ venueId, venueName }) {
+  const [days, setDays] = useState(30)
+  const [figures, setFigures] = useState(null)
+  const [error, setError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const range = useMemo(() => periodRange(days), [days])
+
+  useEffect(() => {
+    let live = true
+    setFigures(null)
+    setError('')
+    getAnalyticsSummary({ venueId, ...range }).then((res) => {
+      if (!live) return
+      if (res.error) setError(res.error)
+      else setFigures(res.data)
+    })
+    return () => { live = false }
+  }, [venueId, range])
+
+  const exportCsv = async () => {
+    setExporting(true)
+    const res = await getAnalyticsSummary({ venueId, ...range, format: 'csv' })
+    setExporting(false)
+    if (res.error || !res.data?.csv) {
+      setError(res.error || 'The export returned no data')
+      return
+    }
+    const url = URL.createObjectURL(new Blob([res.data.csv], { type: 'text/csv' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = figuresCsvName(venueId, range.from, range.to)
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const { cards, titles, titlesDefinition } = venueFigureCards(figures)
+  return (
+    <Box data-testid="venue-figures">
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 1.5 }}>
+        <Typography variant="h6">{venueName || venueId}: venue figures</Typography>
+        <Stack direction="row" spacing={1}>
+          {FIGURE_PERIODS.map((p) => (
+            <Button
+              key={p.days} size="small" variant={days === p.days ? 'contained' : 'outlined'}
+              onClick={() => setDays(p.days)} data-testid={`venue-figures-period-${p.days}`} sx={{ minHeight: 44 }}
+            >
+              {p.label}
+            </Button>
+          ))}
+          <Button size="small" onClick={exportCsv} disabled={exporting || !figures} data-testid="venue-figures-csv" sx={{ minHeight: 44 }}>
+            Export CSV
+          </Button>
+        </Stack>
+      </Stack>
+      {error ? <Alert severity="error">{error}</Alert> : null}
+      {!figures && !error ? <CircularProgress size={20} aria-label="Loading venue figures" /> : null}
+      {figures ? (
+        <>
+          <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' } }}>
+            {cards.map((card) => (
+              <Tooltip key={card.key} title={card.definition} arrow>
+                <Box data-testid={`venue-figure-${card.key}`} tabIndex={0}>
+                  <HeroMetric label={card.label} value={card.value} />
+                </Box>
+              </Tooltip>
+            ))}
+          </Box>
+          <Tooltip title={titlesDefinition} arrow>
+            <Typography variant="subtitle2" sx={{ mt: 2 }} tabIndex={0}>Minutes by title</Typography>
+          </Tooltip>
+          {titles.length ? titles.map((row) => (
+            <Typography key={row.mediaId} variant="body2">{row.mediaId}: {row.minutes} min</Typography>
+          )) : <Typography variant="body2" color="text.secondary">No sessions in this period.</Typography>}
+        </>
+      ) : null}
+    </Box>
+  )
+}
 
 function usd(n) {
   return new Intl.NumberFormat('en-US', {
@@ -140,6 +223,7 @@ export default function UsagePage() {
   // FR-SW-AUTH-010: analytics and alerts are Fleet Administrator (Domain 11);
   // Account Owner reads notification history; sending stays Cloud Administrator.
   const caps = cloudCapabilities(user)
+  const { venueId, venue } = useVenue() || {}
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [summary, setSummary] = useState(null)
@@ -256,6 +340,10 @@ export default function UsagePage() {
         {error && <Alert severity="error">{error}</Alert>}
 
         <Stack spacing={3} sx={{ mt: loading ? 2 : 0 }}>
+          {caps.venueAdmin && venueId ? <VenueFigures venueId={venueId} venueName={venue?.name} /> : null}
+          {caps.venueAdmin && !venueId ? (
+            <Typography color="text.secondary">Choose a venue to see its figures.</Typography>
+          ) : null}
           {caps.fleetAdmin && (<>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
             <HeroMetric

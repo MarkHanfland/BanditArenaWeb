@@ -1796,3 +1796,166 @@ export async function listFeatureFlags() {
 export async function setCustomerFeature(flagId, enabled) {
   return request(() => cloudApi.put(`/admin/feature-flags/${encodeURIComponent(flagId)}/overrides`, { enabled }))
 }
+
+// G-233 / FR-SW-SVC-021, SVC-023: agreements and monthly placement statements.
+export async function listCommerceAgreements() {
+  return request(() => cloudApi.get('/commerce/agreements'))
+}
+
+export async function createCommerceAgreement(payload) {
+  return request(() => cloudApi.post('/commerce/agreements', payload))
+}
+
+export async function activateCommerceAgreement(agreementId, payload = {}) {
+  return request(() => cloudApi.post(`/commerce/agreements/${encodeURIComponent(agreementId)}/activate`, payload))
+}
+
+export async function attachCommerceAgreementDevice(agreementId, deviceId) {
+  return request(() => cloudApi.post(`/commerce/agreements/${encodeURIComponent(agreementId)}/devices`, { deviceId }))
+}
+
+export async function transitionCommerceAgreement(agreementId, payload) {
+  return request(() => cloudApi.post(`/commerce/agreements/${encodeURIComponent(agreementId)}/transitions`, payload))
+}
+
+export async function listPlacementStatements() {
+  return request(() => cloudApi.get('/billing/placement-statements'))
+}
+
+export async function createPlacementStatement(agreementId, period) {
+  return request(() => cloudApi.post('/billing/placement-statements', { agreementId, period }))
+}
+
+export async function acceptPlacementException(statementId, exceptionId) {
+  return request(() => cloudApi.post(
+    `/billing/placement-statements/${encodeURIComponent(statementId)}/exceptions/${encodeURIComponent(exceptionId)}`,
+  ))
+}
+
+export async function closePlacementStatement(statementId) {
+  return request(() => cloudApi.post(`/billing/placement-statements/${encodeURIComponent(statementId)}/close`))
+}
+
+// G-220 / FR-SW-SVC-012: a Field Service Technician's ticket, RMA, parts, window and lockout work.
+export async function patchSupportTicket(ticketId, payload) {
+  return request(() => cloudApi.patch(`/support/tickets/${encodeURIComponent(ticketId)}`, payload))
+}
+
+export async function listRmas(params = {}) {
+  return request(() => cloudApi.get('/support/rma', { params }))
+}
+
+export async function createRma(payload) {
+  return request(() => cloudApi.post('/support/rma', payload))
+}
+
+export async function patchRma(rmaId, payload) {
+  return request(() => cloudApi.patch(`/support/rma/${encodeURIComponent(rmaId)}`, payload))
+}
+
+export async function listPartsOrders(params = {}) {
+  return request(() => cloudApi.get('/support/parts-orders', { params }))
+}
+
+export async function createPartsOrder(payload) {
+  return request(() => cloudApi.post('/support/parts-orders', payload))
+}
+
+export async function patchPartsOrder(orderId, payload) {
+  return request(() => cloudApi.patch(`/support/parts-orders/${encodeURIComponent(orderId)}`, payload))
+}
+
+export async function listMaintenanceWindows(params = {}) {
+  return request(() => cloudApi.get('/support/maintenance-windows', { params }))
+}
+
+export async function scheduleMaintenanceWindow(payload) {
+  return request(() => cloudApi.post('/support/maintenance-windows', payload))
+}
+
+export async function patchMaintenanceWindow(windowId, payload) {
+  return request(() => cloudApi.patch(`/support/maintenance-windows/${encodeURIComponent(windowId)}`, payload))
+}
+
+export async function completeMaintenanceWindow(windowId, payload = {}) {
+  return request(() => cloudApi.post(`/support/maintenance-windows/${encodeURIComponent(windowId)}/complete`, payload))
+}
+
+export async function getDeviceLockout(instanceId) {
+  return request(() => cloudApi.get(`/support/lockout/${encodeURIComponent(instanceId)}`))
+}
+
+export async function lockDevice(instanceId, reason) {
+  return request(() => cloudApi.post(`/support/lockout/${encodeURIComponent(instanceId)}`, { reason }))
+}
+
+export async function unlockDevice(instanceId, reason) {
+  return request(() => cloudApi.delete(`/support/lockout/${encodeURIComponent(instanceId)}`, { data: { reason } }))
+}
+
+// G-220 / FR-SW-SVC-007: a Fleet Administrator's channel change and rollback for one machine.
+export async function setDeviceUpdateChannel(instanceId, channel, reason) {
+  return request(() => cloudApi.put(`/devices/${encodeURIComponent(instanceId)}/update-channel`, { channel, ...(reason ? { reason } : {}) }))
+}
+
+export async function queueDeviceRollback(instanceId, targetVersion) {
+  return request(() => cloudApi.post('/updates/rollback', { instanceId, ...(targetVersion ? { targetVersion } : {}) }))
+}
+
+// G-220 / FR-SW-SVC-017, SVC-011: a Fleet Administrator's model settings and alert rules.
+export async function updateModelLifecycle(productId, payload) {
+  return request(() => cloudApi.patch(`/catalog/models/${encodeURIComponent(productId)}`, payload))
+}
+
+export async function createPresetVersion(productId, payload) {
+  return request(() => cloudApi.post(`/catalog/models/${encodeURIComponent(productId)}/preset-versions`, payload))
+}
+
+export async function createAlertRule(payload) {
+  return request(() => cloudApi.post('/alert-rules', payload))
+}
+
+// G-220: edit one inventory line of a machine (serial, version, configured value, status).
+export async function patchDeviceInventoryItem(deviceId, componentId, payload) {
+  return request(() => cloudApi.patch(`/devices/${encodeURIComponent(deviceId)}/inventory/${encodeURIComponent(componentId)}`, payload))
+}
+
+// G-220 / FR-SW-SVC-011: edit or disable an alert rule.
+export async function updateAlertRule(ruleId, payload) {
+  return request(() => cloudApi.patch(`/alert-rules/${encodeURIComponent(ruleId)}`, payload))
+}
+
+// G-228 / FR-SW-SVC-001: an Account Owner's or Venue Administrator's parts orders for one machine.
+export async function listDevicePartsOrders(deviceId) {
+  return request(() => cloudApi.get(`/devices/${encodeURIComponent(deviceId)}/parts-orders`))
+}
+
+export async function createDevicePartsOrder(deviceId, payload) {
+  return request(() => cloudApi.post(`/devices/${encodeURIComponent(deviceId)}/parts-orders`, payload))
+}
+
+// G-230 / FR-SW-SVC-024: agreement invoices, payments and credit notes.
+export async function generateAgreementInvoice(payload) {
+  return request(() => cloudApi.post('/billing/agreement-invoices', payload))
+}
+
+export async function getInvoiceDetail(invoiceId) {
+  return request(() => cloudApi.get(`/billing/invoices/${encodeURIComponent(invoiceId)}`))
+}
+
+export async function recordInvoicePayment(invoiceId, payload) {
+  return request(() => cloudApi.post(`/billing/invoices/${encodeURIComponent(invoiceId)}/payments`, payload))
+}
+
+export async function issueCreditNote(invoiceId, payload) {
+  return request(() => cloudApi.post(`/billing/invoices/${encodeURIComponent(invoiceId)}/credit-notes`, payload))
+}
+
+// G-243 / FR-SW-PLAY-013: open group sessions at a venue, and a late join or replacement.
+export async function listGroupSessions(venueId) {
+  return request(() => cloudApi.get('/group-sessions', { params: { venueId } }))
+}
+
+export async function changeGroupRoster(groupSessionId, payload) {
+  return request(() => cloudApi.post(`/group-sessions/${encodeURIComponent(groupSessionId)}/roster`, payload))
+}

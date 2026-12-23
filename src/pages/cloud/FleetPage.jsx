@@ -32,6 +32,9 @@ import {
 } from '../../data/fleetDemoCatalog'
 import MachineGlbViewer from '../../components/cloud/MachineGlbViewer'
 import EmergencyPatchDialog from './fleet/EmergencyPatchDialog'
+import FleetSettingsPanel from './fleet/FleetSettingsPanel'
+import { useAuth } from '../../auth/useAuth'
+import { cloudCapabilities } from '../../auth/rolePermissions'
 import {
   checkUpdates,
   getReleaseHealth,
@@ -89,6 +92,9 @@ function StatPill({ label, value }) {
  * (lifecycle, updates, maintenance, diagnostics, tickets, financial).
  */
 export default function FleetPage({ initialTab = 'overview' }) {
+  // G-220: a Fleet Administrator's models and alert rules.
+  const { user } = useAuth()
+  const fleetAdmin = cloudCapabilities(user).fleetAdmin
   const [fleetId, setFleetId] = useState(DEMO_FLEETS[0].fleetId)
   const [selectedVenueId, setSelectedVenueId] = useState(DEMO_FLEETS[0].venues[0]?.venueId || '')
   const [selectedId, setSelectedId] = useState(DEMO_FLEETS[0].devices[0]?.instanceId || '')
@@ -562,6 +568,7 @@ export default function FleetPage({ initialTab = 'overview' }) {
             </Box>
           </Stack>
 
+          {fleetAdmin ? <FleetSettingsPanel /> : null}
         </Stack>
 
         <EmergencyPatchDialog

@@ -23,6 +23,7 @@ import { useAuth } from '../../auth/useAuth'
 import { getMachineLive, getVenue, listVenues, patchVenue } from '../../api/cloud'
 import { useVenue } from '../../session/VenueContext'
 import MachineViewFrame from './machine/MachineViewFrame'
+import PartsOrderDialog from './PartsOrderDialog'
 import { refusalText } from './settings/settingsErrors'
 import { TYPES, profileOf } from './settings/venueSettingsForm'
 
@@ -63,6 +64,7 @@ export default function VenueMachinesPage() {
   const [viewId, setViewId] = useState('')
   const [live, setLive] = useState(null)
   const [bookings, setBookings] = useState(0)
+  const [partsFor, setPartsFor] = useState(null)
 
   const load = useCallback(async (id) => {
     setLoading(true)
@@ -237,6 +239,11 @@ export default function VenueMachinesPage() {
                         Edit
                       </Button>
                     ) : null}
+                    {canEdit && !machine.registrationPending && machine.status !== 'pending_registration' ? (
+                      <Button size="small" data-testid={`venue-machine-parts-${machine.instanceId}`} onClick={() => setPartsFor(machine)}>
+                        Order parts
+                      </Button>
+                    ) : null}
                   </TableCell>
                 </TableRow>
               ))}
@@ -277,6 +284,7 @@ export default function VenueMachinesPage() {
           </> : null}
         </Stack>
       )}
+      {partsFor ? <PartsOrderDialog machine={partsFor} onClose={() => setPartsFor(null)} /> : null}
       {bookings ? (
         <Dialog open onClose={saving ? undefined : () => setBookings(0)} maxWidth="xs" fullWidth data-testid="machine-bookings-dialog">
           <DialogTitle>Cancel {bookings === 1 ? '1 booking' : `${bookings} bookings`}?</DialogTitle>

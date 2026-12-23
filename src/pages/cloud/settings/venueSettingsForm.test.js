@@ -9,9 +9,9 @@ const ids = (profile, options) => sectionsFor(profile, options).map((item) => it
 const edit = (venue, change) => ({ ...settingsForm(venue), ...change })
 
 test('FR-SW-UI-022: each venue type has only its own sections', () => {
-  assert.deepEqual(ids('booking'), ['type', 'hours', 'booking', 'cancellations', 'schedule', 'safety'])
+  assert.deepEqual(ids('booking'), ['type', 'hours', 'booking', 'cancellations', 'schedule', 'group', 'safety'])
   assert.deepEqual(ids('theme_park'), ['type', 'hours', 'ride', 'safety'])
-  assert.deepEqual(ids('training'), ['type', 'hours', 'booking', 'cancellations', 'schedule', 'safety'])
+  assert.deepEqual(ids('training'), ['type', 'hours', 'booking', 'cancellations', 'schedule', 'group', 'safety'])
   assert.deepEqual(ids('home'), ['type', 'home', 'safety'])
   // A Booking venue with one machine that runs as a ride sets that ride up too.
   assert.ok(ids('booking', { rides: 1 }).includes('ride'))
@@ -103,4 +103,11 @@ test('CFG-009: the pass type follows the venue type until the venue chooses, and
   assert.equal(settingsForm({ policyProfile: 'training' }).passType, 'booking_token')
   const venue = { policyProfile: 'booking', passType: 'rotating' }
   assert.deepEqual(sectionPatch('booking', { ...settingsForm(venue), passType: 'booking_token' }, venue), { passType: 'booking_token' })
+})
+
+test('G-241: the group play section sends only a changed transport', () => {
+  const venue = { venueId: 'v1', groupTransport: 'auto' }
+  const form = { ...settingsForm(venue), groupTransport: 'relay_only' }
+  assert.deepEqual(sectionPatch('group', form, venue), { groupTransport: 'relay_only' })
+  assert.deepEqual(sectionPatch('group', settingsForm(venue), venue), {})
 })

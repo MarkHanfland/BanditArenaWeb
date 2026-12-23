@@ -86,6 +86,7 @@ import {
 } from './frontDesk'
 import MaintenanceBlockDialog from './MaintenanceBlockDialog'
 import PassScanDialog from './PassScanDialog'
+import GroupSessionsPanel from './GroupSessionsPanel'
 
 const COLUMN_PX = PX_PER_MIN * 30
 /** Width of an Open button on the timeline, with a gap after it. */
@@ -2096,6 +2097,15 @@ export default function ReservationsPage() {
           <Button variant="contained" disabled={busy} onClick={endBlock}>Remove block</Button>
         </DialogActions>
       </Dialog>
+
+      {venueId && !external ? (
+        <GroupSessionsPanel
+          venueId={venueId}
+          users={users}
+          PlayerField={PlayerField}
+          titleName={(id) => { const t = mediaChoices.find((title) => title.mediaId === id); return t?.name || t?.title || id }}
+        />
+      ) : null}
 
       <Dialog open={Boolean(receipt)} onClose={() => setReceipt(null)} fullWidth maxWidth="xs">
         <DialogTitle>{receipt?.title}</DialogTitle>
